@@ -1,30 +1,42 @@
 import { useAuth } from "@/contexts/AuthContext";
-import colors from "@/constants/colors";
+import { useTheme, type ThemeColors, type ThemeMode } from "@/contexts/ThemeContext";
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
-import React from "react";
+import React, { useMemo } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-const c = colors.dark;
-
-const MODULES: Array<{ icon: string; label: string; route: string; color: string; desc: string }> = [
-  { icon: "trending-down", label: "Loans", route: "/more/loans", color: c.loan, desc: "Track borrowed money" },
-  { icon: "repeat", label: "Recurring", route: "/more/recurring", color: c.income, desc: "Scheduled payments" },
-  { icon: "target", label: "Goals", route: "/more/goals", color: c.accent, desc: "Business targets" },
-  { icon: "package", label: "Assets", route: "/more/assets", color: c.transfer, desc: "Business inventory" },
-  { icon: "bar-chart-2", label: "Reports", route: "/more/reports", color: c.equb, desc: "Financial analysis" },
-  { icon: "list", label: "Activity Log", route: "/more/activity", color: c.textSecondary, desc: "Full audit trail" },
-];
-
 export default function MoreScreen() {
   const insets = useSafeAreaInsets();
-  const { user, logout, canManageUsers } = useAuth();
+  const { c, mode, isDark, setMode } = useTheme();
+  const styles = useMemo(() => makeStyles(c), [c]);
+  const { user, logout, canEditUsers } = useAuth();
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
   const roleColor = user?.role === "super_admin" ? c.accent : user?.role === "admin" ? c.primary : c.textSecondary;
-  const roleLabel = user?.role === "super_admin" ? "Super Admin" : user?.role === "admin" ? "Admin" : "Employee";
+  const roleLbl = user?.role === "super_admin" ? "Super Admin" : user?.role === "admin" ? "Admin" : "Employee";
+
+  const MODULES = useMemo(() => {
+    const base: Array<{ icon: string; label: string; route: string; color: string; desc: string }> = [
+      { icon: "trending-down", label: "Loans", route: "/more/loans", color: c.loan, desc: "Track borrowed money" },
+      { icon: "repeat", label: "Recurring", route: "/more/recurring", color: c.income, desc: "Scheduled payments" },
+      { icon: "target", label: "Goals", route: "/more/goals", color: c.accent, desc: "Business targets" },
+      { icon: "package", label: "Assets", route: "/more/assets", color: c.transfer, desc: "Business inventory" },
+      { icon: "bar-chart-2", label: "Reports", route: "/more/reports", color: c.equb, desc: "Financial analysis" },
+      { icon: "list", label: "Activity Log", route: "/more/activity", color: c.textSecondary, desc: "Full audit trail" },
+    ];
+    if (canEditUsers()) {
+      base.push({ icon: "users", label: "Users", route: "/more/users", color: c.accent, desc: "User management" });
+    }
+    return base;
+  }, [c, canEditUsers]);
+
+  const THEME_OPTIONS: { label: string; value: ThemeMode; icon: string }[] = [
+    { label: "Auto", value: "system", icon: "monitor" },
+    { label: "Light", value: "light", icon: "sun" },
+    { label: "Dark", value: "dark", icon: "moon" },
+  ];
 
   return (
     <View style={[styles.root, { backgroundColor: c.background }]}>
@@ -38,22 +50,50 @@ export default function MoreScreen() {
 
         {/* Profile Card */}
         <View style={styles.profileCard}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{user?.name?.charAt(0) ?? "U"}</Text>
+          <View style={[styles.avatar, { backgroundColor: roleColor + "22" }]}>
+            <Text style={[styles.avatarText, { color: roleColor }]}>{user?.name?.charAt(0) ?? "U"}</Text>
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.profileName}>{user?.name}</Text>
             <View style={[styles.roleBadge, { backgroundColor: roleColor + "22" }]}>
-              <Text style={[styles.roleText, { color: roleColor }]}>{roleLabel}</Text>
+              <Text style={[styles.roleText, { color: roleColor }]}>{roleLbl}</Text>
             </View>
             <Text style={styles.profileBranch}>{user?.branch}</Text>
           </View>
           <Pressable
             onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); logout(); }}
-            style={styles.logoutBtn}
+            style={[styles.logoutBtn, { backgroundColor: c.expenseLight }]}
           >
             <Feather name="log-out" size={18} color={c.expense} />
           </Pressable>
+        </View>
+
+        {/* Appearance */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Appearance</Text>
+          <View style={[styles.settingsCard, { borderColor: c.border }]}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 14 }}>
+              <View style={[styles.settingIcon, { backgroundColor: c.primaryLight }]}>
+                <Feather name={isDark ? "moon" : "sun"} size={18} color={c.primary} />
+              </View>
+              <Text style={styles.settingLabel}>Theme</Text>
+            </View>
+            <View style={styles.themeRow}>
+              {THEME_OPTIONS.map((opt) => (
+                <Pressable
+                  key={opt.value}
+                  onPress={() => { setMode(opt.value); Haptics.selectionAsync(); }}
+                  style={[
+                    styles.themeChip,
+                    mode === opt.value && { backgroundColor: c.primaryLight, borderColor: c.primary },
+                  ]}
+                >
+                  <Feather name={opt.icon as "sun"} size={14} color={mode === opt.value ? c.primary : c.textSecondary} />
+                  <Text style={[styles.themeChipText, mode === opt.value && { color: c.primary }]}>{opt.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
         </View>
 
         {/* Module Grid */}
@@ -94,33 +134,34 @@ export default function MoreScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1 },
-  topBar: { paddingHorizontal: 20, paddingBottom: 12 },
-  pageTitle: { fontSize: 24, fontWeight: "800" as const, color: c.text },
-  profileCard: {
-    flexDirection: "row", alignItems: "center", gap: 14,
-    backgroundColor: c.card, marginHorizontal: 16, borderRadius: 16,
-    padding: 16, borderWidth: 1, borderColor: c.border, marginBottom: 8,
-  },
-  avatar: { width: 52, height: 52, borderRadius: 26, backgroundColor: c.primaryLight, alignItems: "center", justifyContent: "center" },
-  avatarText: { fontSize: 20, fontWeight: "700" as const, color: c.primary },
-  profileName: { fontSize: 16, fontWeight: "700" as const, color: c.text },
-  roleBadge: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 20, alignSelf: "flex-start", marginTop: 4 },
-  roleText: { fontSize: 11, fontWeight: "600" as const },
-  profileBranch: { fontSize: 12, color: c.textMuted, marginTop: 2 },
-  logoutBtn: { width: 40, height: 40, borderRadius: 12, backgroundColor: c.expenseLight, alignItems: "center", justifyContent: "center" },
-  section: { paddingHorizontal: 16, marginTop: 20 },
-  sectionTitle: { fontSize: 16, fontWeight: "700" as const, color: c.text, marginBottom: 12 },
-  grid: { flexDirection: "row", flexWrap: "wrap" as const, gap: 12 },
-  moduleCard: {
-    width: "47%" as const, backgroundColor: c.card, borderRadius: 16,
-    padding: 16, borderWidth: 1, borderColor: c.border,
-  },
-  moduleIcon: { width: 46, height: 46, borderRadius: 14, alignItems: "center", justifyContent: "center", marginBottom: 10 },
-  moduleLabel: { fontSize: 14, fontWeight: "700" as const, color: c.text },
-  moduleDesc: { fontSize: 12, color: c.textMuted, marginTop: 2 },
-  infoCard: { backgroundColor: c.card, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: c.border, gap: 12 },
-  infoRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  infoText: { fontSize: 13, color: c.textSecondary },
-});
+function makeStyles(c: ThemeColors) {
+  return StyleSheet.create({
+    root: { flex: 1 },
+    topBar: { paddingHorizontal: 20, paddingBottom: 12 },
+    pageTitle: { fontSize: 24, fontWeight: "800" as const, color: c.text },
+    profileCard: { flexDirection: "row", alignItems: "center", gap: 14, backgroundColor: c.card, marginHorizontal: 16, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: c.border, marginBottom: 8 },
+    avatar: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center" },
+    avatarText: { fontSize: 20, fontWeight: "700" as const },
+    profileName: { fontSize: 16, fontWeight: "700" as const, color: c.text },
+    roleBadge: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 20, alignSelf: "flex-start" as const, marginTop: 4 },
+    roleText: { fontSize: 11, fontWeight: "600" as const },
+    profileBranch: { fontSize: 12, color: c.textMuted, marginTop: 2 },
+    logoutBtn: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+    section: { paddingHorizontal: 16, marginTop: 20 },
+    sectionTitle: { fontSize: 16, fontWeight: "700" as const, color: c.text, marginBottom: 12 },
+    settingsCard: { backgroundColor: c.card, borderRadius: 16, padding: 16, borderWidth: 1 },
+    settingIcon: { width: 38, height: 38, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+    settingLabel: { fontSize: 15, fontWeight: "600" as const, color: c.text },
+    themeRow: { flexDirection: "row", gap: 8 },
+    themeChip: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingVertical: 10, backgroundColor: c.cardElevated, borderRadius: 12, borderWidth: 1, borderColor: c.border },
+    themeChipText: { fontSize: 13, fontWeight: "600" as const, color: c.textSecondary },
+    grid: { flexDirection: "row", flexWrap: "wrap" as const, gap: 12 },
+    moduleCard: { width: "47%" as const, backgroundColor: c.card, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: c.border },
+    moduleIcon: { width: 46, height: 46, borderRadius: 14, alignItems: "center", justifyContent: "center", marginBottom: 10 },
+    moduleLabel: { fontSize: 14, fontWeight: "700" as const, color: c.text },
+    moduleDesc: { fontSize: 12, color: c.textMuted, marginTop: 2 },
+    infoCard: { backgroundColor: c.card, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: c.border, gap: 12 },
+    infoRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+    infoText: { fontSize: 13, color: c.textSecondary },
+  });
+}

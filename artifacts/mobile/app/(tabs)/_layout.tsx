@@ -7,7 +7,7 @@ import { Feather } from "@expo/vector-icons";
 import React from "react";
 import { Platform, StyleSheet, View } from "react-native";
 
-import { useColors } from "@/hooks/useColors";
+import { useTheme } from "@/contexts/ThemeContext";
 
 function NativeTabLayout() {
   return (
@@ -37,29 +37,29 @@ function NativeTabLayout() {
 }
 
 function ClassicTabLayout() {
-  const colors = useColors();
+  const { c, isDark } = useTheme();
   const isIOS = Platform.OS === "ios";
   const isWeb = Platform.OS === "web";
 
   return (
     <Tabs
       screenOptions={{
-        tabBarActiveTintColor: "#00D4AA",
-        tabBarInactiveTintColor: "#64748B",
+        tabBarActiveTintColor: c.primary,
+        tabBarInactiveTintColor: c.mutedForeground,
         headerShown: false,
         tabBarStyle: {
           position: "absolute",
-          backgroundColor: isIOS ? "transparent" : "#131926",
+          backgroundColor: isIOS ? "transparent" : c.card,
           borderTopWidth: 1,
-          borderTopColor: "#1E293B",
+          borderTopColor: c.border,
           elevation: 0,
           ...(isWeb ? { height: 84 } : {}),
         },
         tabBarBackground: () =>
           isIOS ? (
-            <BlurView intensity={80} tint="dark" style={StyleSheet.absoluteFill} />
+            <BlurView intensity={80} tint={isDark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
           ) : isWeb ? (
-            <View style={[StyleSheet.absoluteFill, { backgroundColor: "#131926" }]} />
+            <View style={[StyleSheet.absoluteFill, { backgroundColor: c.card }]} />
           ) : null,
         tabBarLabelStyle: { fontSize: 11, fontWeight: "600" },
       }}
@@ -69,11 +69,7 @@ function ClassicTabLayout() {
         options={{
           title: "Dashboard",
           tabBarIcon: ({ color }) =>
-            isIOS ? (
-              <SymbolView name="house.fill" tintColor={color} size={22} />
-            ) : (
-              <Feather name="grid" size={21} color={color} />
-            ),
+            isIOS ? <SymbolView name="house.fill" tintColor={color} size={22} /> : <Feather name="grid" size={21} color={color} />,
         }}
       />
       <Tabs.Screen
@@ -81,11 +77,7 @@ function ClassicTabLayout() {
         options={{
           title: "Transactions",
           tabBarIcon: ({ color }) =>
-            isIOS ? (
-              <SymbolView name="arrow.left.arrow.right" tintColor={color} size={22} />
-            ) : (
-              <Feather name="repeat" size={21} color={color} />
-            ),
+            isIOS ? <SymbolView name="arrow.left.arrow.right" tintColor={color} size={22} /> : <Feather name="repeat" size={21} color={color} />,
         }}
       />
       <Tabs.Screen
@@ -93,11 +85,7 @@ function ClassicTabLayout() {
         options={{
           title: "Wallets",
           tabBarIcon: ({ color }) =>
-            isIOS ? (
-              <SymbolView name="creditcard.fill" tintColor={color} size={22} />
-            ) : (
-              <Feather name="credit-card" size={21} color={color} />
-            ),
+            isIOS ? <SymbolView name="creditcard.fill" tintColor={color} size={22} /> : <Feather name="credit-card" size={21} color={color} />,
         }}
       />
       <Tabs.Screen
@@ -105,11 +93,7 @@ function ClassicTabLayout() {
         options={{
           title: "Equb",
           tabBarIcon: ({ color }) =>
-            isIOS ? (
-              <SymbolView name="person.3.fill" tintColor={color} size={22} />
-            ) : (
-              <Feather name="users" size={21} color={color} />
-            ),
+            isIOS ? <SymbolView name="person.3.fill" tintColor={color} size={22} /> : <Feather name="users" size={21} color={color} />,
         }}
       />
       <Tabs.Screen
@@ -117,11 +101,7 @@ function ClassicTabLayout() {
         options={{
           title: "More",
           tabBarIcon: ({ color }) =>
-            isIOS ? (
-              <SymbolView name="ellipsis" tintColor={color} size={22} />
-            ) : (
-              <Feather name="more-horizontal" size={21} color={color} />
-            ),
+            isIOS ? <SymbolView name="ellipsis" tintColor={color} size={22} /> : <Feather name="more-horizontal" size={21} color={color} />,
         }}
       />
     </Tabs>
@@ -129,8 +109,6 @@ function ClassicTabLayout() {
 }
 
 export default function TabLayout() {
-  if (isLiquidGlassAvailable()) {
-    return <NativeTabLayout />;
-  }
+  if (isLiquidGlassAvailable()) return <NativeTabLayout />;
   return <ClassicTabLayout />;
 }

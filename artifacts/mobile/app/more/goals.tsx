@@ -1,36 +1,34 @@
 import { useData, type Goal, type GoalType } from "@/contexts/DataContext";
-import colors from "@/constants/colors";
+import { useTheme, type ThemeColors } from "@/contexts/ThemeContext";
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Alert, FlatList, KeyboardAvoidingView, Modal, Platform,
   Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-const c = colors.dark;
 function fmt(n: number) { return `ETB ${n.toLocaleString("en-US")}`; }
 
 const GOAL_COLORS = ["#00D4AA", "#F5A623", "#3B82F6", "#A78BFA", "#22C55E", "#EF4444", "#EC4899"];
 const GOAL_TYPES: { label: string; value: GoalType }[] = [
-  { label: "Savings", value: "savings" },
-  { label: "Revenue", value: "revenue" },
-  { label: "Profit", value: "profit" },
-  { label: "Expense Cut", value: "expense_reduction" },
+  { label: "Savings", value: "savings" }, { label: "Revenue", value: "revenue" },
+  { label: "Profit", value: "profit" }, { label: "Expense Cut", value: "expense_reduction" },
   { label: "Custom", value: "custom" },
 ];
 
 function GoalCard({ goal, onAddFunds, onDelete }: { goal: Goal; onAddFunds: () => void; onDelete: () => void }) {
+  const { c } = useTheme();
   const progress = Math.min(goal.currentAmount / goal.targetAmount, 1);
   return (
     <Pressable style={[styles.card, { borderColor: goal.color + "44" }]} onLongPress={onDelete}>
       <LinearGradient colors={[goal.color + "22", goal.color + "08"]} style={styles.cardGrad}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }}>
           <View>
-            <Text style={styles.goalName}>{goal.name}</Text>
-            <Text style={styles.goalType}>{goal.type.replace("_", " ")}</Text>
+            <Text style={[styles.goalName, { color: c.text }]}>{goal.name}</Text>
+            <Text style={[styles.goalType, { color: c.textSecondary }]}>{goal.type.replace("_", " ")}</Text>
           </View>
           {goal.completed && (
             <View style={[styles.badge, { backgroundColor: c.incomeLight }]}>
@@ -39,27 +37,18 @@ function GoalCard({ goal, onAddFunds, onDelete }: { goal: Goal; onAddFunds: () =
             </View>
           )}
         </View>
-        <View style={styles.amountsRow}>
-          <View>
-            <Text style={styles.amountLabel}>Current</Text>
-            <Text style={[styles.amountValue, { color: goal.color }]}>{fmt(goal.currentAmount)}</Text>
-          </View>
-          <View style={styles.divider} />
-          <View>
-            <Text style={styles.amountLabel}>Target</Text>
-            <Text style={styles.amountValue}>{fmt(goal.targetAmount)}</Text>
-          </View>
-          <View style={styles.divider} />
-          <View>
-            <Text style={styles.amountLabel}>Remaining</Text>
-            <Text style={[styles.amountValue, { color: c.expense }]}>{fmt(Math.max(0, goal.targetAmount - goal.currentAmount))}</Text>
-          </View>
+        <View style={[styles.amountsRow, { borderTopColor: "#FFFFFF11" }]}>
+          <View><Text style={[styles.amountLabel, { color: c.textMuted }]}>Current</Text><Text style={[styles.amountValue, { color: goal.color }]}>{fmt(goal.currentAmount)}</Text></View>
+          <View style={[styles.divider, { backgroundColor: "#FFFFFF11" }]} />
+          <View><Text style={[styles.amountLabel, { color: c.textMuted }]}>Target</Text><Text style={[styles.amountValue, { color: c.text }]}>{fmt(goal.targetAmount)}</Text></View>
+          <View style={[styles.divider, { backgroundColor: "#FFFFFF11" }]} />
+          <View><Text style={[styles.amountLabel, { color: c.textMuted }]}>Left</Text><Text style={[styles.amountValue, { color: c.expense }]}>{fmt(Math.max(0, goal.targetAmount - goal.currentAmount))}</Text></View>
         </View>
-        <View style={styles.progressBar}>
+        <View style={[styles.progressBar, { backgroundColor: "#FFFFFF22" }]}>
           <View style={[styles.progressFill, { width: `${Math.round(progress * 100)}%` as `${number}%`, backgroundColor: goal.color }]} />
         </View>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-          <Text style={styles.progressLabel}>{Math.round(progress * 100)}% complete</Text>
+          <Text style={[styles.progressLabel, { color: c.textMuted }]}>{Math.round(progress * 100)}% complete</Text>
           {!goal.completed && (
             <Pressable onPress={onAddFunds} style={[styles.addFundsBtn, { backgroundColor: goal.color + "22", borderColor: goal.color + "44" }]}>
               <Feather name="plus" size={12} color={goal.color} />
@@ -73,6 +62,7 @@ function GoalCard({ goal, onAddFunds, onDelete }: { goal: Goal; onAddFunds: () =
 }
 
 function AddFundsModal({ visible, goal, onClose }: { visible: boolean; goal: Goal | null; onClose: () => void }) {
+  const { c } = useTheme();
   const { updateGoalProgress } = useData();
   const [amount, setAmount] = useState("");
   if (!goal) return null;
@@ -86,18 +76,18 @@ function AddFundsModal({ visible, goal, onClose }: { visible: boolean; goal: Goa
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={styles.overlay} onPress={onClose} />
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.sheet}>
-        <View style={styles.handle} />
-        <View style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 20 }}>
-          <Text style={styles.sheetTitle}>Add to "{goal.name}"</Text>
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={[styles.sheet, { backgroundColor: c.card }]}>
+        <View style={[styles.handle, { backgroundColor: c.border }]} />
+        <View style={styles.sheetHeader}>
+          <Text style={[styles.sheetTitle, { color: c.text }]}>Add to "{goal.name}"</Text>
           <Pressable onPress={onClose}><Feather name="x" size={22} color={c.textSecondary} /></Pressable>
         </View>
         <View style={[styles.infoBox, { backgroundColor: goal.color + "22" }]}>
-          <Text style={styles.infoLabel}>Remaining to target</Text>
+          <Text style={[styles.infoLabel, { color: c.textSecondary }]}>Remaining to target</Text>
           <Text style={[styles.infoValue, { color: goal.color }]}>{fmt(Math.max(0, goal.targetAmount - goal.currentAmount))}</Text>
         </View>
-        <Text style={styles.label}>Amount (ETB)</Text>
-        <TextInput style={styles.input} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={c.textMuted} autoFocus />
+        <Text style={[styles.label, { color: c.textSecondary }]}>Amount (ETB)</Text>
+        <TextInput style={[styles.input, { backgroundColor: c.cardElevated, color: c.text, borderColor: c.border }]} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={c.textMuted} autoFocus />
         <Pressable onPress={handleAdd} style={styles.saveBtn}>
           <LinearGradient colors={[goal.color, goal.color + "CC"]} style={styles.saveBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
             <Text style={styles.saveBtnText}>Add Funds</Text>
@@ -109,6 +99,7 @@ function AddFundsModal({ visible, goal, onClose }: { visible: boolean; goal: Goa
 }
 
 function AddGoalModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const { c } = useTheme();
   const { addGoal } = useData();
   const [name, setName] = useState(""); const [type, setType] = useState<GoalType>("savings"); const [target, setTarget] = useState(""); const [colorIdx, setColorIdx] = useState(0);
   const handleSave = () => {
@@ -120,31 +111,30 @@ function AddGoalModal({ visible, onClose }: { visible: boolean; onClose: () => v
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={styles.overlay} onPress={onClose} />
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.sheet}>
-        <View style={styles.handle} />
-        <View style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 20 }}>
-          <Text style={styles.sheetTitle}>New Goal</Text>
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={[styles.sheet, { backgroundColor: c.card }]}>
+        <View style={[styles.handle, { backgroundColor: c.border }]} />
+        <View style={styles.sheetHeader}>
+          <Text style={[styles.sheetTitle, { color: c.text }]}>New Goal</Text>
           <Pressable onPress={onClose}><Feather name="x" size={22} color={c.textSecondary} /></Pressable>
         </View>
         <ScrollView showsVerticalScrollIndicator={false}>
-          <Text style={styles.label}>Goal Name</Text>
-          <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="e.g. Buy new equipment" placeholderTextColor={c.textMuted} />
-          <Text style={styles.label}>Goal Type</Text>
+          <Text style={[styles.label, { color: c.textSecondary }]}>Goal Name</Text>
+          <TextInput style={[styles.input, { backgroundColor: c.cardElevated, color: c.text, borderColor: c.border }]} value={name} onChangeText={setName} placeholder="e.g. Buy new equipment" placeholderTextColor={c.textMuted} />
+          <Text style={[styles.label, { color: c.textSecondary }]}>Goal Type</Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap" as const, gap: 8, marginBottom: 16 }}>
             {GOAL_TYPES.map((t) => (
               <Pressable key={t.value} onPress={() => setType(t.value)}
-                style={[styles.chip, type === t.value && { backgroundColor: GOAL_COLORS[colorIdx] + "33", borderColor: GOAL_COLORS[colorIdx] }]}>
-                <Text style={[styles.chipText, type === t.value && { color: GOAL_COLORS[colorIdx] }]}>{t.label}</Text>
+                style={[styles.chip, { backgroundColor: c.cardElevated, borderColor: c.border }, type === t.value && { backgroundColor: GOAL_COLORS[colorIdx] + "33", borderColor: GOAL_COLORS[colorIdx] }]}>
+                <Text style={[styles.chipText, { color: c.textSecondary }, type === t.value && { color: GOAL_COLORS[colorIdx] }]}>{t.label}</Text>
               </Pressable>
             ))}
           </View>
-          <Text style={styles.label}>Target Amount (ETB)</Text>
-          <TextInput style={styles.input} value={target} onChangeText={setTarget} keyboardType="decimal-pad" placeholder="100000" placeholderTextColor={c.textMuted} />
-          <Text style={styles.label}>Color</Text>
+          <Text style={[styles.label, { color: c.textSecondary }]}>Target Amount (ETB)</Text>
+          <TextInput style={[styles.input, { backgroundColor: c.cardElevated, color: c.text, borderColor: c.border }]} value={target} onChangeText={setTarget} keyboardType="decimal-pad" placeholder="100000" placeholderTextColor={c.textMuted} />
+          <Text style={[styles.label, { color: c.textSecondary }]}>Color</Text>
           <View style={{ flexDirection: "row", gap: 10, marginBottom: 20 }}>
             {GOAL_COLORS.map((col, i) => (
-              <Pressable key={col} onPress={() => setColorIdx(i)}
-                style={[styles.colorDot, { backgroundColor: col }, colorIdx === i && styles.colorDotSelected]} />
+              <Pressable key={col} onPress={() => setColorIdx(i)} style={[styles.colorDot, { backgroundColor: col }, colorIdx === i && styles.colorDotSelected]} />
             ))}
           </View>
           <Pressable onPress={handleSave} style={styles.saveBtn}>
@@ -161,11 +151,11 @@ function AddGoalModal({ visible, onClose }: { visible: boolean; onClose: () => v
 
 export default function GoalsScreen() {
   const insets = useSafeAreaInsets();
+  const { c } = useTheme();
   const { goals, deleteGoal } = useData();
   const [showAdd, setShowAdd] = useState(false);
   const [addingFunds, setAddingFunds] = useState<Goal | null>(null);
   const bottomPad = Platform.OS === "web" ? 34 : insets.bottom;
-
   return (
     <View style={[styles.root, { backgroundColor: c.background }]}>
       <FlatList
@@ -185,10 +175,10 @@ export default function GoalsScreen() {
         )}
         contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 80 + bottomPad, gap: 12 }}
         showsVerticalScrollIndicator={false}
-        ListEmptyComponent={<View style={styles.empty}><Feather name="target" size={40} color={c.textMuted} /><Text style={styles.emptyText}>No goals yet</Text></View>}
+        ListEmptyComponent={<View style={styles.empty}><Feather name="target" size={40} color={c.textMuted} /><Text style={[styles.emptyText, { color: c.textMuted }]}>No goals yet</Text></View>}
       />
       <Pressable onPress={() => setShowAdd(true)} style={[styles.fab, { bottom: 24 + bottomPad }]}>
-        <LinearGradient colors={["#F5A623", "#E67E22"]} style={styles.fabGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+        <LinearGradient colors={["#F5A623", "#E67E22"]} style={styles.fabGrad}>
           <Feather name="plus" size={22} color="#fff" />
         </LinearGradient>
       </Pressable>
@@ -202,34 +192,35 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   card: { borderRadius: 16, overflow: "hidden", borderWidth: 1 },
   cardGrad: { padding: 18 },
-  goalName: { fontSize: 17, fontWeight: "700" as const, color: c.text },
-  goalType: { fontSize: 12, color: c.textSecondary, marginTop: 2, textTransform: "capitalize" as const },
+  goalName: { fontSize: 17, fontWeight: "700" as const },
+  goalType: { fontSize: 12, marginTop: 2, textTransform: "capitalize" as const },
   badge: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20 },
   badgeText: { fontSize: 11, fontWeight: "600" as const },
-  amountsRow: { flexDirection: "row", marginTop: 14, paddingTop: 14, borderTopWidth: 1, borderTopColor: "#FFFFFF11", alignItems: "center" },
-  amountLabel: { fontSize: 11, color: c.textMuted, marginBottom: 4 },
-  amountValue: { fontSize: 13, fontWeight: "700" as const, color: c.text },
-  divider: { width: 1, height: 32, backgroundColor: "#FFFFFF11", marginHorizontal: 12 },
-  progressBar: { height: 8, backgroundColor: "#FFFFFF22", borderRadius: 4, marginTop: 14, overflow: "hidden" },
+  amountsRow: { flexDirection: "row", marginTop: 14, paddingTop: 14, borderTopWidth: 1, alignItems: "center" },
+  amountLabel: { fontSize: 11, marginBottom: 4 },
+  amountValue: { fontSize: 13, fontWeight: "700" as const },
+  divider: { width: 1, height: 32, marginHorizontal: 12 },
+  progressBar: { height: 8, borderRadius: 4, marginTop: 14, overflow: "hidden" },
   progressFill: { height: 8, borderRadius: 4 },
-  progressLabel: { fontSize: 12, color: c.textMuted, marginTop: 6 },
+  progressLabel: { fontSize: 12, marginTop: 6 },
   addFundsBtn: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, borderWidth: 1, marginTop: 6 },
   addFundsText: { fontSize: 12, fontWeight: "600" as const },
   empty: { alignItems: "center", paddingVertical: 60, gap: 12 },
-  emptyText: { fontSize: 15, color: c.textMuted },
+  emptyText: { fontSize: 15 },
   fab: { position: "absolute", right: 20, borderRadius: 16, overflow: "hidden" },
   fabGrad: { width: 56, height: 56, alignItems: "center", justifyContent: "center" },
   overlay: { flex: 1, backgroundColor: "#00000088" },
-  sheet: { backgroundColor: c.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, maxHeight: "85%" },
-  handle: { width: 40, height: 4, backgroundColor: c.border, borderRadius: 2, alignSelf: "center", marginBottom: 16 },
-  sheetTitle: { fontSize: 18, fontWeight: "700" as const, color: c.text },
+  sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, maxHeight: "85%" },
+  handle: { width: 40, height: 4, borderRadius: 2, alignSelf: "center" as const, marginBottom: 16 },
+  sheetHeader: { flexDirection: "row", justifyContent: "space-between", marginBottom: 20 },
+  sheetTitle: { fontSize: 18, fontWeight: "700" as const },
   infoBox: { borderRadius: 12, padding: 14, marginBottom: 16 },
-  infoLabel: { fontSize: 12, color: c.textSecondary },
+  infoLabel: { fontSize: 12 },
   infoValue: { fontSize: 20, fontWeight: "800" as const, marginTop: 4 },
-  label: { fontSize: 13, fontWeight: "600" as const, color: c.textSecondary, marginBottom: 8 },
-  input: { backgroundColor: c.cardElevated, borderRadius: 12, paddingHorizontal: 14, height: 48, fontSize: 15, color: c.text, borderWidth: 1, borderColor: c.border, marginBottom: 16 },
-  chip: { paddingHorizontal: 14, paddingVertical: 8, backgroundColor: c.cardElevated, borderRadius: 20, borderWidth: 1, borderColor: c.border },
-  chipText: { fontSize: 13, color: c.textSecondary },
+  label: { fontSize: 13, fontWeight: "600" as const, marginBottom: 8 },
+  input: { borderRadius: 12, paddingHorizontal: 14, height: 48, fontSize: 15, borderWidth: 1, marginBottom: 16 },
+  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, borderWidth: 1 },
+  chipText: { fontSize: 13 },
   colorDot: { width: 30, height: 30, borderRadius: 15 },
   colorDotSelected: { transform: [{ scale: 1.25 }], borderWidth: 3, borderColor: "#fff" },
   saveBtn: { borderRadius: 14, overflow: "hidden", marginTop: 8 },

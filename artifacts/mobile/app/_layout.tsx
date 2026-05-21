@@ -16,14 +16,24 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { DataProvider } from "@/contexts/DataContext";
+import { ThemeProvider, useTheme } from "@/contexts/ThemeContext";
 
 SplashScreen.preventAutoHideAsync();
 
 const queryClient = new QueryClient();
 
-function RootLayoutNav() {
+function ThemedStack() {
+  const { c } = useTheme();
   return (
-    <Stack screenOptions={{ headerStyle: { backgroundColor: "#131926" }, headerTintColor: "#F1F5F9", headerTitleStyle: { fontWeight: "700" } }}>
+    <Stack
+      screenOptions={{
+        headerStyle: { backgroundColor: c.card },
+        headerTintColor: c.text,
+        headerTitleStyle: { fontWeight: "700", color: c.text },
+        headerShadowVisible: false,
+        contentStyle: { backgroundColor: c.background },
+      }}
+    >
       <Stack.Screen name="index" options={{ headerShown: false }} />
       <Stack.Screen name="login" options={{ headerShown: false }} />
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
@@ -33,6 +43,7 @@ function RootLayoutNav() {
       <Stack.Screen name="more/assets" options={{ title: "Assets", headerBackTitle: "More" }} />
       <Stack.Screen name="more/reports" options={{ title: "Reports", headerBackTitle: "More" }} />
       <Stack.Screen name="more/activity" options={{ title: "Activity Log", headerBackTitle: "More" }} />
+      <Stack.Screen name="more/users" options={{ title: "User Management", headerBackTitle: "More" }} />
     </Stack>
   );
 }
@@ -56,17 +67,19 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <ErrorBoundary>
-        <AuthProvider>
-          <DataProvider>
-            <QueryClientProvider client={queryClient}>
-              <GestureHandlerRootView style={{ flex: 1 }}>
-                <KeyboardProvider>
-                  <RootLayoutNav />
-                </KeyboardProvider>
-              </GestureHandlerRootView>
-            </QueryClientProvider>
-          </DataProvider>
-        </AuthProvider>
+        <ThemeProvider>
+          <AuthProvider>
+            <DataProvider>
+              <QueryClientProvider client={queryClient}>
+                <GestureHandlerRootView style={{ flex: 1 }}>
+                  <KeyboardProvider>
+                    <ThemedStack />
+                  </KeyboardProvider>
+                </GestureHandlerRootView>
+              </QueryClientProvider>
+            </DataProvider>
+          </AuthProvider>
+        </ThemeProvider>
       </ErrorBoundary>
     </SafeAreaProvider>
   );

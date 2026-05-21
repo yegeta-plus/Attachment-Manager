@@ -78,4 +78,5 @@ const colors = {
   radius: 12,
 };
 
+export type ThemeColors = typeof colors.dark;
 export default colors;

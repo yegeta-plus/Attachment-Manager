@@ -1,6 +1,6 @@
 import { useAuth } from "@/contexts/AuthContext";
 import { useData, type Transaction, type TransactionType } from "@/contexts/DataContext";
-import colors from "@/constants/colors";
+import { useTheme, type ThemeColors } from "@/contexts/ThemeContext";
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
@@ -11,33 +11,25 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-const c = colors.dark;
 function fmt(n: number) { return `ETB ${n.toLocaleString("en-US")}`; }
-function fmtDate(s: string) {
-  return new Date(s).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-}
+function fmtDate(s: string) { return new Date(s).toLocaleDateString("en-US", { month: "short", day: "numeric" }); }
 
 const TX_TYPES: { label: string; value: TransactionType | "all" }[] = [
-  { label: "All", value: "all" },
-  { label: "Income", value: "income" },
-  { label: "Expense", value: "expense" },
-  { label: "Transfer", value: "transfer" },
+  { label: "All", value: "all" }, { label: "Income", value: "income" },
+  { label: "Expense", value: "expense" }, { label: "Transfer", value: "transfer" },
 ];
-
 const CATEGORIES = ["Sales", "Service", "Rent", "Internet", "Salary", "Supplies", "Utilities", "Transport", "Food", "Other"];
 
-function txColor(type: TransactionType) {
+function txColor(type: TransactionType, c: ThemeColors) {
   if (type === "income" || type === "equb_payout" || type === "loan_received") return c.income;
-  if (type === "expense" || type === "equb_payment" || type === "loan_payment" || type === "recurring") return c.expense;
-  return c.transfer;
+  if (type === "transfer") return c.transfer;
+  return c.expense;
 }
-
 function txSign(type: TransactionType) {
   if (type === "income" || type === "equb_payout" || type === "loan_received") return "+";
   if (type === "transfer") return "↔";
   return "-";
 }
-
 function txIcon(type: TransactionType): "arrow-down-left" | "arrow-up-right" | "repeat" | "users" | "trending-down" {
   if (type === "income" || type === "equb_payout" || type === "loan_received") return "arrow-down-left";
   if (type === "transfer") return "repeat";
@@ -47,9 +39,11 @@ function txIcon(type: TransactionType): "arrow-down-left" | "arrow-up-right" | "
 }
 
 function TxItem({ tx, onLongPress }: { tx: Transaction; onLongPress: () => void }) {
+  const { c } = useTheme();
+  const styles = useMemo(() => makeStyles(c), [c]);
   const { getWallet } = useData();
   const wallet = getWallet(tx.walletId);
-  const color = txColor(tx.type);
+  const color = txColor(tx.type, c);
   return (
     <Pressable style={styles.txItem} onLongPress={onLongPress}>
       <View style={[styles.txIcon, { backgroundColor: color + "22" }]}>
@@ -60,15 +54,14 @@ function TxItem({ tx, onLongPress }: { tx: Transaction; onLongPress: () => void 
         <Text style={styles.txReason} numberOfLines={1}>{tx.reason}</Text>
         <Text style={styles.txMeta}>{wallet?.name ?? "Unknown"} · {fmtDate(tx.date)}</Text>
       </View>
-      <Text style={[styles.txAmount, { color }]}>
-        {txSign(tx.type)}{fmt(tx.amount)}
-      </Text>
+      <Text style={[styles.txAmount, { color }]}>{txSign(tx.type)}{fmt(tx.amount)}</Text>
     </Pressable>
   );
 }
 
-interface AddModalProps { visible: boolean; onClose: () => void; }
-function AddTransactionModal({ visible, onClose }: AddModalProps) {
+function AddTransactionModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const { c } = useTheme();
+  const styles = useMemo(() => makeStyles(c), [c]);
   const { wallets, addTransaction } = useData();
   const { user } = useAuth();
   const [type, setType] = useState<TransactionType>("income");
@@ -86,36 +79,30 @@ function AddTransactionModal({ visible, onClose }: AddModalProps) {
 
   const handleSave = () => {
     const amt = parseFloat(amount.replace(/,/g, ""));
-    if (!amt || amt <= 0) { Alert.alert("Invalid Amount", "Enter a valid amount."); return; }
-    if (!walletId) { Alert.alert("Select Wallet", "Choose a wallet."); return; }
+    if (!amt || amt <= 0) { Alert.alert("Invalid Amount"); return; }
+    if (!walletId) { Alert.alert("Select Wallet"); return; }
     const success = addTransaction({
-      type, amount: amt,
-      walletId,
+      type, amount: amt, walletId,
       toWalletId: type === "transfer" ? toWalletId : undefined,
       category, reason: reason || category,
-      date: new Date().toISOString(),
-      createdBy: user?.name ?? "User",
+      date: new Date().toISOString(), createdBy: user?.name ?? "User",
     });
-    if (!success) {
-      Alert.alert("Insufficient Balance", "The selected wallet doesn't have enough balance.");
-      return;
-    }
+    if (!success) { Alert.alert("Insufficient Balance", "The wallet doesn't have enough balance."); return; }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     setAmount(""); setReason(""); onClose();
   };
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.modalOverlay} onPress={onClose} />
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.modalSheet}>
-        <View style={styles.modalHandle} />
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
-          <Text style={styles.modalTitle}>Add Transaction</Text>
+      <Pressable style={styles.overlay} onPress={onClose} />
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.sheet}>
+        <View style={styles.handle} />
+        <View style={styles.sheetHeader}>
+          <Text style={styles.sheetTitle}>Add Transaction</Text>
           <Pressable onPress={onClose}><Feather name="x" size={22} color={c.textSecondary} /></Pressable>
         </View>
         <ScrollView showsVerticalScrollIndicator={false}>
-          {/* Type */}
-          <Text style={styles.fieldLabel}>Type</Text>
+          <Text style={styles.label}>Type</Text>
           <View style={styles.typeRow}>
             {typeOptions.map((t) => (
               <Pressable key={t.value} onPress={() => setType(t.value)}
@@ -124,12 +111,9 @@ function AddTransactionModal({ visible, onClose }: AddModalProps) {
               </Pressable>
             ))}
           </View>
-          {/* Amount */}
-          <Text style={styles.fieldLabel}>Amount (ETB)</Text>
-          <TextInput style={styles.fieldInput} value={amount} onChangeText={setAmount}
-            keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={c.textMuted} />
-          {/* Wallet */}
-          <Text style={styles.fieldLabel}>From Wallet</Text>
+          <Text style={styles.label}>Amount (ETB)</Text>
+          <TextInput style={styles.input} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={c.textMuted} />
+          <Text style={styles.label}>From Wallet</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 16 }}>
             <View style={{ flexDirection: "row", gap: 8 }}>
               {wallets.map((w) => (
@@ -142,7 +126,7 @@ function AddTransactionModal({ visible, onClose }: AddModalProps) {
           </ScrollView>
           {type === "transfer" && (
             <>
-              <Text style={styles.fieldLabel}>To Wallet</Text>
+              <Text style={styles.label}>To Wallet</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 16 }}>
                 <View style={{ flexDirection: "row", gap: 8 }}>
                   {wallets.filter((w) => w.id !== walletId).map((w) => (
@@ -155,8 +139,7 @@ function AddTransactionModal({ visible, onClose }: AddModalProps) {
               </ScrollView>
             </>
           )}
-          {/* Category */}
-          <Text style={styles.fieldLabel}>Category</Text>
+          <Text style={styles.label}>Category</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 16 }}>
             <View style={{ flexDirection: "row", gap: 8 }}>
               {CATEGORIES.map((cat) => (
@@ -167,13 +150,11 @@ function AddTransactionModal({ visible, onClose }: AddModalProps) {
               ))}
             </View>
           </ScrollView>
-          {/* Note */}
-          <Text style={styles.fieldLabel}>Note (optional)</Text>
-          <TextInput style={styles.fieldInput} value={reason} onChangeText={setReason}
-            placeholder="Description..." placeholderTextColor={c.textMuted} />
+          <Text style={styles.label}>Note (optional)</Text>
+          <TextInput style={styles.input} value={reason} onChangeText={setReason} placeholder="Description..." placeholderTextColor={c.textMuted} />
           <Pressable onPress={handleSave} style={styles.saveBtn}>
-            <LinearGradient colors={["#00D4AA", "#00A884"]} style={styles.saveBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
-              <Text style={styles.saveBtnText}>Save Transaction</Text>
+            <LinearGradient colors={[c.primary, c.primary + "CC"]} style={styles.saveBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+              <Text style={[styles.saveBtnText, { color: c.primaryForeground }]}>Save Transaction</Text>
             </LinearGradient>
           </Pressable>
           <View style={{ height: 20 }} />
@@ -185,6 +166,8 @@ function AddTransactionModal({ visible, onClose }: AddModalProps) {
 
 export default function TransactionsScreen() {
   const insets = useSafeAreaInsets();
+  const { c } = useTheme();
+  const styles = useMemo(() => makeStyles(c), [c]);
   const { transactions, deleteTransaction } = useData();
   const { canDelete } = useAuth();
   const [filter, setFilter] = useState<TransactionType | "all">("all");
@@ -211,7 +194,7 @@ export default function TransactionsScreen() {
   const handleLongPress = (tx: Transaction) => {
     if (!canDelete()) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    Alert.alert("Delete Transaction", "Are you sure?", [
+    Alert.alert("Delete Transaction", "Remove this transaction?", [
       { text: "Cancel", style: "cancel" },
       { text: "Delete", style: "destructive", onPress: () => deleteTransaction(tx.id) },
     ]);
@@ -222,41 +205,30 @@ export default function TransactionsScreen() {
       <View style={[styles.topBar, { paddingTop: topPad + 12 }]}>
         <Text style={styles.pageTitle}>Transactions</Text>
         <Pressable onPress={() => setShowAdd(true)} style={styles.addBtn}>
-          <LinearGradient colors={["#00D4AA", "#00A884"]} style={styles.addBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
-            <Feather name="plus" size={18} color="#0A0E1A" />
+          <LinearGradient colors={[c.primary, c.primary + "CC"]} style={styles.addBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+            <Feather name="plus" size={18} color={c.primaryForeground} />
           </LinearGradient>
         </Pressable>
       </View>
-      {/* Search */}
       <View style={styles.searchBar}>
         <Feather name="search" size={16} color={c.textMuted} style={{ marginRight: 8 }} />
-        <TextInput style={styles.searchInput} value={search} onChangeText={setSearch}
-          placeholder="Search transactions..." placeholderTextColor={c.textMuted} />
-        {search.length > 0 && (
-          <Pressable onPress={() => setSearch("")}><Feather name="x" size={16} color={c.textMuted} /></Pressable>
-        )}
+        <TextInput style={[styles.searchInput, { color: c.text }]} value={search} onChangeText={setSearch} placeholder="Search transactions..." placeholderTextColor={c.textMuted} />
+        {search.length > 0 && <Pressable onPress={() => setSearch("")}><Feather name="x" size={16} color={c.textMuted} /></Pressable>}
       </View>
-      {/* Filters */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow} contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}>
         {TX_TYPES.map((t) => (
           <Pressable key={t.value} onPress={() => setFilter(t.value)}
-            style={[styles.filterChip, filter === t.value && styles.filterChipActive]}>
-            <Text style={[styles.filterChipText, filter === t.value && styles.filterChipTextActive]}>{t.label}</Text>
+            style={[styles.filterChip, filter === t.value && { backgroundColor: c.primaryLight, borderColor: c.primary }]}>
+            <Text style={[styles.filterChipText, filter === t.value && { color: c.primary, fontWeight: "600" }]}>{t.label}</Text>
           </Pressable>
         ))}
       </ScrollView>
-      {/* List */}
       <FlatList
         data={filtered}
         keyExtractor={(t) => t.id}
         renderItem={({ item }) => <TxItem tx={item} onLongPress={() => handleLongPress(item)} />}
         contentContainerStyle={{ paddingBottom: 100 + (Platform.OS === "web" ? 34 : insets.bottom), paddingHorizontal: 16 }}
-        ListEmptyComponent={
-          <View style={styles.empty}>
-            <Feather name="inbox" size={40} color={c.textMuted} />
-            <Text style={styles.emptyText}>No transactions yet</Text>
-          </View>
-        }
+        ListEmptyComponent={<View style={styles.empty}><Feather name="inbox" size={40} color={c.textMuted} /><Text style={styles.emptyText}>No transactions yet</Text></View>}
         ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
       />
       <AddTransactionModal visible={showAdd} onClose={() => setShowAdd(false)} />
@@ -264,39 +236,40 @@ export default function TransactionsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1 },
-  topBar: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", paddingHorizontal: 20, paddingBottom: 12 },
-  pageTitle: { fontSize: 24, fontWeight: "800" as const, color: c.text },
-  addBtn: { borderRadius: 14, overflow: "hidden" },
-  addBtnGrad: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
-  searchBar: { flexDirection: "row", alignItems: "center", backgroundColor: c.card, marginHorizontal: 16, borderRadius: 12, paddingHorizontal: 14, height: 44, marginBottom: 12, borderWidth: 1, borderColor: c.border },
-  searchInput: { flex: 1, fontSize: 14, color: c.text },
-  filterRow: { marginBottom: 12 },
-  filterChip: { paddingHorizontal: 16, paddingVertical: 8, backgroundColor: c.card, borderRadius: 20, borderWidth: 1, borderColor: c.border },
-  filterChipActive: { backgroundColor: c.primaryLight, borderColor: c.primary },
-  filterChipText: { fontSize: 13, color: c.textSecondary },
-  filterChipTextActive: { color: c.primary, fontWeight: "600" as const },
-  txItem: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: c.card, borderRadius: 14, padding: 14, borderWidth: 1, borderColor: c.border },
-  txIcon: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
-  txCategory: { fontSize: 14, fontWeight: "600" as const, color: c.text },
-  txReason: { fontSize: 12, color: c.textSecondary, marginTop: 2 },
-  txMeta: { fontSize: 11, color: c.textMuted, marginTop: 2 },
-  txAmount: { fontSize: 14, fontWeight: "700" as const },
-  empty: { alignItems: "center", paddingVertical: 60, gap: 12 },
-  emptyText: { fontSize: 15, color: c.textMuted },
-  modalOverlay: { flex: 1, backgroundColor: "#00000088" },
-  modalSheet: { backgroundColor: c.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 0, maxHeight: "90%" },
-  modalHandle: { width: 40, height: 4, backgroundColor: c.border, borderRadius: 2, alignSelf: "center", marginBottom: 16 },
-  modalTitle: { fontSize: 18, fontWeight: "700" as const, color: c.text },
-  fieldLabel: { fontSize: 13, fontWeight: "600" as const, color: c.textSecondary, marginBottom: 8 },
-  fieldInput: { backgroundColor: c.cardElevated, borderRadius: 12, paddingHorizontal: 14, height: 48, fontSize: 15, color: c.text, borderWidth: 1, borderColor: c.border, marginBottom: 16 },
-  typeRow: { flexDirection: "row", gap: 8, marginBottom: 16 },
-  typeChip: { flex: 1, paddingVertical: 10, alignItems: "center", backgroundColor: c.cardElevated, borderRadius: 12, borderWidth: 1, borderColor: c.border },
-  typeChipText: { fontSize: 13, color: c.textSecondary, fontWeight: "600" as const },
-  walletChip: { paddingHorizontal: 14, paddingVertical: 8, backgroundColor: c.cardElevated, borderRadius: 20, borderWidth: 1, borderColor: c.border },
-  walletChipText: { fontSize: 13, color: c.textSecondary },
-  saveBtn: { borderRadius: 14, overflow: "hidden", marginTop: 8 },
-  saveBtnGrad: { height: 52, alignItems: "center", justifyContent: "center" },
-  saveBtnText: { fontSize: 16, fontWeight: "700" as const, color: "#0A0E1A" },
-});
+function makeStyles(c: ThemeColors) {
+  return StyleSheet.create({
+    root: { flex: 1 },
+    topBar: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", paddingHorizontal: 20, paddingBottom: 12 },
+    pageTitle: { fontSize: 24, fontWeight: "800" as const, color: c.text },
+    addBtn: { borderRadius: 14, overflow: "hidden" },
+    addBtnGrad: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
+    searchBar: { flexDirection: "row", alignItems: "center", backgroundColor: c.card, marginHorizontal: 16, borderRadius: 12, paddingHorizontal: 14, height: 44, marginBottom: 12, borderWidth: 1, borderColor: c.border },
+    searchInput: { flex: 1, fontSize: 14 },
+    filterRow: { marginBottom: 12 },
+    filterChip: { paddingHorizontal: 16, paddingVertical: 8, backgroundColor: c.card, borderRadius: 20, borderWidth: 1, borderColor: c.border },
+    filterChipText: { fontSize: 13, color: c.textSecondary },
+    txItem: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: c.card, borderRadius: 14, padding: 14, borderWidth: 1, borderColor: c.border },
+    txIcon: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+    txCategory: { fontSize: 14, fontWeight: "600" as const, color: c.text },
+    txReason: { fontSize: 12, color: c.textSecondary, marginTop: 2 },
+    txMeta: { fontSize: 11, color: c.textMuted, marginTop: 2 },
+    txAmount: { fontSize: 14, fontWeight: "700" as const },
+    empty: { alignItems: "center", paddingVertical: 60, gap: 12 },
+    emptyText: { fontSize: 15, color: c.textMuted },
+    overlay: { flex: 1, backgroundColor: "#00000088" },
+    sheet: { backgroundColor: c.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 0, maxHeight: "90%" },
+    handle: { width: 40, height: 4, backgroundColor: c.border, borderRadius: 2, alignSelf: "center" as const, marginBottom: 16 },
+    sheetHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 20 },
+    sheetTitle: { fontSize: 18, fontWeight: "700" as const, color: c.text },
+    label: { fontSize: 13, fontWeight: "600" as const, color: c.textSecondary, marginBottom: 8 },
+    input: { backgroundColor: c.cardElevated, borderRadius: 12, paddingHorizontal: 14, height: 48, fontSize: 15, color: c.text, borderWidth: 1, borderColor: c.border, marginBottom: 16 },
+    typeRow: { flexDirection: "row", gap: 8, marginBottom: 16 },
+    typeChip: { flex: 1, paddingVertical: 10, alignItems: "center", backgroundColor: c.cardElevated, borderRadius: 12, borderWidth: 1, borderColor: c.border },
+    typeChipText: { fontSize: 13, color: c.textSecondary, fontWeight: "600" as const },
+    walletChip: { paddingHorizontal: 14, paddingVertical: 8, backgroundColor: c.cardElevated, borderRadius: 20, borderWidth: 1, borderColor: c.border },
+    walletChipText: { fontSize: 13, color: c.textSecondary },
+    saveBtn: { borderRadius: 14, overflow: "hidden", marginTop: 8 },
+    saveBtnGrad: { height: 52, alignItems: "center", justifyContent: "center" },
+    saveBtnText: { fontSize: 16, fontWeight: "700" as const },
+  });
+}
