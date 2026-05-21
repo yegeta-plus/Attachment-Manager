@@ -1,0 +1,952 @@
+# PlusZone — Complete System Workflow & Full Business Logic
+
+# What Is PlusZone?
+
+PlusZone is a complete:
+
+> ERP + Financial Operating System + Equb & Partner Management Platform
+
+built for real businesses that use:
+
+* Cash
+* Mobile banking
+* Multiple wallets
+* Partners
+* Employees
+* Equb
+* Loans
+* Recurring expenses
+
+Everything inside the app is interconnected.
+
+Every:
+
+* Transaction
+* Wallet
+* Loan
+* Equb
+* Goal
+* Asset
+* Report
+
+works together automatically.
+
+---
+
+# APP STRUCTURE
+
+# Main Navigation Tabs
+
+The app has 5 main tabs:
+
+## 1. Dashboard
+
+Business overview.
+
+## 2. Transactions
+
+All financial activities.
+
+## 3. Wallets
+
+Money/account management.
+
+## 4. Equb
+
+Equb management system.
+
+## 5. More
+
+All advanced modules.
+
+---
+
+# APP OPEN FLOW
+
+# STEP 1 — Splash Screen
+
+When opening app:
+
+* App logo animation appears
+* Theme loads
+* User session checked
+
+---
+
+# STEP 2 — Authentication Check
+
+The system checks:
+
+* Is user logged in?
+* Is session valid?
+
+---
+
+# If User Already Logged In
+
+Automatically redirect:
+
+> Dashboard
+
+---
+
+# If Not Logged In
+
+Show:
+
+> Login Screen
+
+---
+
+# LOGIN SCREEN
+
+## Features
+
+* Empty email/password fields
+* Modern input focus animation
+* Light/Dark mode support
+* Fingerprint login
+* Face ID support
+* Remember session
+
+---
+
+# Demo Accounts
+
+## Super Admin
+
+Full access.
+
+## Admin
+
+Business management access.
+
+## Employee/User
+
+Limited access.
+
+---
+
+# LOGIN PROCESS
+
+User enters:
+
+* Email
+* Password
+
+System verifies:
+
+* Credentials
+* Role
+* Permissions
+
+Then:
+
+* Loads app based on role access
+
+---
+
+# LOGOUT SYSTEM
+
+When logout pressed:
+
+* Current session cleared
+* Auth state becomes null
+* Tabs protected by auth guard
+* User redirected instantly to Login
+
+---
+
+# ROLE & PERMISSION SYSTEM
+
+# 1. SUPER ADMIN
+
+Highest permission level.
+
+---
+
+# Super Admin Can
+
+## User Management
+
+* Add users
+* Edit users
+* Delete users
+* Change user emails
+* Reset passwords
+* Change roles
+
+---
+
+## Financial Management
+
+* Create transactions
+* Edit transactions
+* Delete transactions
+* Manage wallets
+* Manage Equbs
+* Manage loans
+* Manage recurring payments
+* Manage assets
+* Manage goals
+* Manage categories
+
+---
+
+## System Management
+
+* Add branches
+* Clear logs
+* Send reports
+* Override corrections
+* Fix mistakes
+
+---
+
+# 2. ADMIN
+
+Admin has ALL Super Admin permissions EXCEPT:
+
+Cannot:
+
+* Add users
+* Delete users
+* Edit emails
+* Change roles
+* Reset passwords
+* Clear all logs
+
+Everything else:
+
+* Allowed
+
+---
+
+# 3. EMPLOYEE/USER
+
+Can:
+
+* Add transactions
+* View dashboard
+* Use assigned wallets
+* View reports if permitted
+
+Cannot:
+
+* Edit categories
+* Delete records
+* Manage users
+
+---
+
+# THEME SYSTEM
+
+Supports:
+
+* Light mode
+* Dark mode
+
+---
+
+# UI Features
+
+* Smooth transitions
+* Modern fintech design
+* Pull-to-refresh
+* Hide/show amount toggle
+* Responsive cards
+* Animated graphs
+
+---
+
+# DASHBOARD SYSTEM
+
+Dashboard is the business control center.
+
+---
+
+# DASHBOARD SECTIONS
+
+# 1. Hero Balance Card
+
+Shows:
+
+* Total business balance
+* Monthly profit
+* Cashflow health
+
+Supports:
+
+> Hide/Show Amount Toggle
+
+---
+
+# 2. Monthly Statistics
+
+Displays:
+
+* Income
+* Expense
+* Profit
+
+---
+
+# 3. AI Business Health Score
+
+AI analyzes:
+
+* Wallet balances
+* Spending patterns
+* Cashflow
+* Upcoming payments
+* Profit trends
+
+---
+
+# Shows
+
+* Circular graph
+* Business health %
+* Risk indicators
+* Cashflow prediction
+
+---
+
+# 4. 7-Day Chart
+
+Shows:
+
+* Daily income
+* Daily expenses
+
+---
+
+# 5. Wallet Carousel
+
+Horizontal cards:
+
+* Cash
+* CBE
+* Telebirr
+* E-birr
+* Savings
+
+Each wallet shows:
+
+* Balance
+* Icon
+* Color
+* Activity
+
+---
+
+# 6. Upcoming Payments
+
+Dashboard automatically displays:
+
+* Active Equbs
+* Active loans
+* Rent
+* Internet
+* Electricity
+* Recurring payments
+
+Only active items visible.
+
+Completed items:
+
+* Hidden
+* Accessible via search/filter
+
+---
+
+# 7. Quick Actions
+
+Buttons:
+
+* Add Transaction
+* Add Wallet
+* Add Equb
+* Add Loan
+* Add Goal
+* Add Recurring Payment
+
+---
+
+# TRANSACTION SYSTEM
+
+This is the core engine of PlusZone.
+
+---
+
+# CORE FINANCIAL RULE
+
+> Every transaction MUST connect to a wallet.
+
+No disconnected money exists.
+
+---
+
+# TRANSACTION TYPES
+
+## Income
+
+Adds money.
+
+## Expense
+
+Removes money.
+
+## Transfer
+
+Moves money wallet-to-wallet.
+
+## Equb Payment
+
+Deducts contribution.
+
+## Equb Payout
+
+Adds net pool.
+
+## Loan Payment
+
+Deducts repayment.
+
+## Loan Received
+
+Adds borrowed money.
+
+## Recurring Payment
+
+Automatic scheduled expense.
+
+---
+
+# ADD TRANSACTION FLOW
+
+User enters:
+
+* Amount
+* Wallet
+* Category
+* Reason
+* Date
+
+Optional:
+
+* Transaction type
+* Branch
+
+---
+
+# BRANCH LOGIC
+
+Branch auto-selected by default based on user branch.
+
+User may change branch if permitted.
+
+---
+
+# SYSTEM VALIDATION
+
+Before saving:
+
+The app checks:
+
+* Wallet balance
+* Required fields
+* Role permissions
+
+---
+
+# NEGATIVE BALANCE PROTECTION
+
+If balance insufficient:
+
+Popup:
+
+> “Insufficient Balance”
+
+Transaction blocked completely.
+
+---
+
+# TRANSACTION DETAIL SCREEN
+
+When transaction clicked show:
+
+* Amount
+* Wallet used
+* User who created it
+* Reason/notes
+* Category
+* Branch
+* Date/time
+* Edited by
+* Edit history
+
+---
+
+# CONFIRMATION SYSTEM
+
+Before ANY edit/delete:
+
+Popup:
+
+> “Are you sure you want to make this change?”
+
+Used for:
+
+* Editing
+* Deleting
+* Payments
+* Transfers
+* Wallet updates
+
+---
+
+# WALLET SYSTEM
+
+Tracks all money locations.
+
+---
+
+# WALLET TYPES
+
+* Cash
+* CBE
+* Telebirr
+* E-birr
+* Savings
+* Bank account
+
+---
+
+# WALLET FEATURES
+
+Each wallet has:
+
+* Balance
+* History
+* Transfers
+* Analytics
+* Activity logs
+
+---
+
+# EDIT WALLET
+
+Super Admin/Admin can:
+
+* Edit name
+* Edit icon
+* Edit color
+* Edit type
+
+Live preview updates instantly.
+
+---
+
+# TRANSFER SYSTEM
+
+Transfers only work:
+
+> Wallet → Wallet
+
+---
+
+# TRANSFER FLOW
+
+Ask:
+
+* From wallet
+* To wallet
+* Amount
+* Reason
+
+System:
+
+* Deducts source wallet
+* Adds destination wallet
+* Creates logs
+* Updates reports instantly
+
+---
+
+# EQUb SYSTEM
+
+One of the most advanced modules.
+
+---
+
+# CREATE EQUb
+
+Inputs:
+
+* Equb name
+* Members count
+* Contribution amount
+* Start date
+* Interval type
+
+---
+
+# EQUb INTERVAL TYPES
+
+Supports:
+
+* Weekly
+* Monthly
+* Every 10 days
+* Every 15 days
+* Custom intervals
+
+---
+
+# EQUb NET POOL LOGIC
+
+Example:
+
+* Members = 5
+* Contribution = 5,000
+
+Formula:
+
+\text{Net Pool} = (5 - 1) \times 5000 = 20000
+
+Reason:
+
+* Your own contribution excluded
+
+---
+
+# EQUb CARD SHOWS
+
+* Members
+* Contribution
+* Net pool
+* Current round
+* Progress %
+* Start date
+* End date
+* Next payment date
+
+---
+
+# EQUb PAYMENT FLOW
+
+Click:
+
+> “Pay Round”
+
+System asks:
+
+* Which wallet pays?
+
+Then:
+
+* Checks balance
+* Deducts contribution
+* Records payment
+* Updates progress
+
+---
+
+# WINNING STATUS
+
+Question:
+
+> “Are we winning this round?”
+
+Options:
+
+* Yes
+* No
+* Unknown
+
+---
+
+# IF YES
+
+System asks:
+
+> “Which wallet receives payout?”
+
+Then:
+
+* Adds net pool to selected wallet
+* Creates income transaction
+* Records payout log
+
+---
+
+# LOAN SYSTEM
+
+Supports:
+
+* Friend loans
+* Family loans
+* Partner loans
+* Bank loans
+
+---
+
+# FRIEND LOAN
+
+* No interest
+* Flexible payments
+
+---
+
+# BANK LOAN
+
+Supports:
+
+* Interest
+* Installments
+* Schedules
+
+---
+
+# LOAN CREATION
+
+Fields:
+
+* Loan type
+* Amount
+* Lender
+* Due date
+* Wallet received into
+
+---
+
+# LOAN PAYMENT FLOW
+
+Click:
+
+> “Pay Loan”
+
+Select:
+
+* Wallet
+* Amount
+
+System:
+
+* Deducts wallet
+* Updates remaining balance
+* Saves payment history
+
+---
+
+# RECURRING PAYMENT SYSTEM
+
+Handles:
+
+* Rent
+* Internet
+* Electricity
+* Salaries
+* Utilities
+
+---
+
+# RECURRING PAYMENT FIELDS
+
+* Name
+* Amount
+* Wallet
+* Category
+* Interval
+* Advance months paid
+
+---
+
+# EXAMPLE
+
+Internet:
+
+* 3,000 ETB
+* Monthly
+* Paid 2 months ahead
+
+Dashboard calculates:
+
+* Next due date
+* Remaining prepaid period
+
+---
+
+# GOALS SYSTEM
+
+Supports:
+
+* Savings goals
+* Revenue goals
+* Profit goals
+* Expense reduction goals
+
+---
+
+# CUSTOM GOAL TYPES
+
+Super Admin/Admin can create:
+
+* Custom names
+* Colors
+* Icons
+
+---
+
+# GOAL COMPLETION LOGIC
+
+Completed goals:
+
+* Hidden from active lists
+* Still searchable/filterable
+
+---
+
+# ASSET MANAGEMENT
+
+Tracks:
+
+* PS5
+* TVs
+* Controllers
+* Furniture
+
+---
+
+# ASSET FEATURES
+
+* Value tracking
+* Conditions
+* Branch assignment
+* Asset history
+
+---
+
+# REPORT SYSTEM
+
+Generates:
+
+* Daily reports
+* Weekly reports
+* Monthly reports
+* Yearly reports
+
+---
+
+# REPORT FILTERS
+
+Users can filter by:
+
+* Custom months
+* Date ranges
+* Branch
+* Wallet
+* Categories
+
+---
+
+# EXPORT OPTIONS
+
+* PDF
+* Excel
+
+---
+
+# AUTO REPORT SENDING
+
+Super Admin can:
+
+* Schedule monthly reports
+* Send to admins/users automatically
+
+---
+
+# ACTIVITY LOG SYSTEM
+
+Tracks EVERYTHING.
+
+---
+
+# Logged Actions
+
+* Created
+* Edited
+* Deleted
+* Paid
+* Transferred
+
+---
+
+# EACH LOG STORES
+
+* Actor/user
+* Action
+* Old value
+* New value
+* Entity type
+* Time ago
+* Branch
+
+---
+
+# FILTERS
+
+Search/filter by:
+
+* User
+* Entity
+* Action type
+* Date
+* Branch
+
+---
+
+# SECURITY SYSTEM
+
+Includes:
+
+* Fingerprint login
+* Face ID
+* Encrypted storage
+* Session timeout
+* Secure authentication
+
+---
+
+# OFFLINE MODE
+
+App works:
+
+* Without internet
+* Saves locally
+* Syncs later automatically
+
+---
+
+# CLOUD BACKUP
+
+Automatic secure syncing & backup.
+
+---
+
+# FINAL SYSTEM IDENTITY
+
+PlusZone is now a:
+
+> Complete Small Business ERP + Financial Operating System + Equb Platform
+
+specialized for:
+
+* Ethiopian businesses
+* Cash/mobile banking workflows
+* Partner transparency
+* Equb systems
+* Multi-wallet accounting
+* Recurring business payments
+* Real-time business analytics
