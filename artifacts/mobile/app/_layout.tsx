@@ -44,22 +44,18 @@ function ThemedStack() {
       <Stack.Screen name="more/reports" options={{ title: "Reports", headerBackTitle: "More" }} />
       <Stack.Screen name="more/activity" options={{ title: "Activity Log", headerBackTitle: "More" }} />
       <Stack.Screen name="more/users" options={{ title: "User Management", headerBackTitle: "More" }} />
+      <Stack.Screen name="more/categories" options={{ title: "Categories", headerBackTitle: "More" }} />
     </Stack>
   );
 }
 
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
-    Inter_400Regular,
-    Inter_500Medium,
-    Inter_600SemiBold,
-    Inter_700Bold,
+    Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold,
   });
 
   useEffect(() => {
-    if (fontsLoaded || fontError) {
-      SplashScreen.hideAsync();
-    }
+    if (fontsLoaded || fontError) SplashScreen.hideAsync();
   }, [fontsLoaded, fontError]);
 
   if (!fontsLoaded && !fontError) return null;

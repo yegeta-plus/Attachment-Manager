@@ -4,18 +4,32 @@ import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 import React, { useMemo } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export default function MoreScreen() {
   const insets = useSafeAreaInsets();
   const { c, mode, isDark, setMode } = useTheme();
   const styles = useMemo(() => makeStyles(c), [c]);
-  const { user, logout, canEditUsers } = useAuth();
+  const { user, logout, canEditUsers, canManageCategories, isSuperAdmin } = useAuth();
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
   const roleColor = user?.role === "super_admin" ? c.accent : user?.role === "admin" ? c.primary : c.textSecondary;
   const roleLbl = user?.role === "super_admin" ? "Super Admin" : user?.role === "admin" ? "Admin" : "Employee";
+
+  const handleLogout = () => {
+    Alert.alert("Sign Out", "Are you sure you want to sign out?", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Sign Out", style: "destructive",
+        onPress: async () => {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+          await logout();
+          router.replace("/login");
+        },
+      },
+    ]);
+  };
 
   const MODULES = useMemo(() => {
     const base: Array<{ icon: string; label: string; route: string; color: string; desc: string }> = [
@@ -26,11 +40,14 @@ export default function MoreScreen() {
       { icon: "bar-chart-2", label: "Reports", route: "/more/reports", color: c.equb, desc: "Financial analysis" },
       { icon: "list", label: "Activity Log", route: "/more/activity", color: c.textSecondary, desc: "Full audit trail" },
     ];
+    if (canManageCategories()) {
+      base.push({ icon: "tag", label: "Categories", route: "/more/categories", color: c.primary, desc: "Manage categories" });
+    }
     if (canEditUsers()) {
       base.push({ icon: "users", label: "Users", route: "/more/users", color: c.accent, desc: "User management" });
     }
     return base;
-  }, [c, canEditUsers]);
+  }, [c, canEditUsers, canManageCategories]);
 
   const THEME_OPTIONS: { label: string; value: ThemeMode; icon: string }[] = [
     { label: "Auto", value: "system", icon: "monitor" },
@@ -58,12 +75,9 @@ export default function MoreScreen() {
             <View style={[styles.roleBadge, { backgroundColor: roleColor + "22" }]}>
               <Text style={[styles.roleText, { color: roleColor }]}>{roleLbl}</Text>
             </View>
-            <Text style={styles.profileBranch}>{user?.branch}</Text>
+            <Text style={styles.profileBranch}>{user?.email} · {user?.branch}</Text>
           </View>
-          <Pressable
-            onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); logout(); }}
-            style={[styles.logoutBtn, { backgroundColor: c.expenseLight }]}
-          >
+          <Pressable onPress={handleLogout} style={[styles.logoutBtn, { backgroundColor: c.expenseLight }]}>
             <Feather name="log-out" size={18} color={c.expense} />
           </Pressable>
         </View>
@@ -121,11 +135,11 @@ export default function MoreScreen() {
           <View style={styles.infoCard}>
             <View style={styles.infoRow}>
               <Feather name="info" size={16} color={c.textMuted} />
-              <Text style={styles.infoText}>PlusZone v1.0</Text>
+              <Text style={styles.infoText}>PlusZone v1.0 · Ethiopian Business ERP</Text>
             </View>
             <View style={styles.infoRow}>
-              <Feather name="globe" size={16} color={c.textMuted} />
-              <Text style={styles.infoText}>Ethiopian Business ERP</Text>
+              <Feather name="shield" size={16} color={c.textMuted} />
+              <Text style={styles.infoText}>Role: {roleLbl} · {user?.branch}</Text>
             </View>
           </View>
         </View>
@@ -145,7 +159,7 @@ function makeStyles(c: ThemeColors) {
     profileName: { fontSize: 16, fontWeight: "700" as const, color: c.text },
     roleBadge: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 20, alignSelf: "flex-start" as const, marginTop: 4 },
     roleText: { fontSize: 11, fontWeight: "600" as const },
-    profileBranch: { fontSize: 12, color: c.textMuted, marginTop: 2 },
+    profileBranch: { fontSize: 11, color: c.textMuted, marginTop: 3 },
     logoutBtn: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
     section: { paddingHorizontal: 16, marginTop: 20 },
     sectionTitle: { fontSize: 16, fontWeight: "700" as const, color: c.text, marginBottom: 12 },

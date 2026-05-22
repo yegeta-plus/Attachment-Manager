@@ -1,4 +1,5 @@
 import { useAuth } from "@/contexts/AuthContext";
+import DateFilterBar, { DatePreset, getDateRange, inDateRange } from "@/components/DateFilterBar";
 import { useData, type Loan, type LoanType } from "@/contexts/DataContext";
 import { useTheme, type ThemeColors } from "@/contexts/ThemeContext";
 import { Feather } from "@expo/vector-icons";
@@ -23,16 +24,25 @@ function LoanCard({ loan, onPay }: { loan: Loan; onPay: () => void }) {
   const { c } = useTheme();
   const typeColor = loan.type === "bank" ? c.transfer : loan.type === "partner" ? c.equb : c.loan;
   const progress = (loan.amount - loan.remaining) / loan.amount;
+  const daysLeft = Math.ceil((new Date(loan.dueDate).getTime() - Date.now()) / 86400000);
+  const urgent = daysLeft <= 7 && loan.active;
   return (
     <View style={[styles.card, { borderColor: typeColor + "44" }]}>
       <LinearGradient colors={[typeColor + "22", typeColor + "08"]} style={styles.cardGrad}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }}>
-          <View>
+          <View style={{ flex: 1 }}>
             <Text style={[styles.cardTitle, { color: c.text }]}>From {loan.lender}</Text>
             <Text style={[styles.cardSub, { color: c.textSecondary }]}>{loan.type} loan · Due {fmtDate(loan.dueDate)}</Text>
           </View>
-          <View style={[styles.badge, { backgroundColor: loan.active ? typeColor + "33" : c.incomeLight }]}>
-            <Text style={[styles.badgeText, { color: loan.active ? typeColor : c.income }]}>{loan.active ? "Active" : "Paid Off"}</Text>
+          <View style={{ alignItems: "flex-end", gap: 4 }}>
+            <View style={[styles.badge, { backgroundColor: loan.active ? typeColor + "33" : c.incomeLight }]}>
+              <Text style={[styles.badgeText, { color: loan.active ? typeColor : c.income }]}>{loan.active ? "Active" : "Paid Off"}</Text>
+            </View>
+            {urgent && (
+              <View style={[styles.badge, { backgroundColor: c.expenseLight }]}>
+                <Text style={[styles.badgeText, { color: c.expense }]}>{daysLeft}d left!</Text>
+              </View>
+            )}
           </View>
         </View>
         <View style={[styles.statsRow, { borderTopColor: "#FFFFFF11" }]}>
@@ -109,10 +119,15 @@ function PayLoanModal({ visible, loan, onClose }: { visible: boolean; loan: Loan
 function AddLoanModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const { c } = useTheme();
   const { wallets, addLoan } = useData();
-  const [type, setType] = useState<LoanType>("friend"); const [amount, setAmount] = useState(""); const [lender, setLender] = useState(""); const [walletId, setWalletId] = useState(wallets[0]?.id ?? "");
+  const [type, setType] = useState<LoanType>("friend");
+  const [amount, setAmount] = useState("");
+  const [lender, setLender] = useState("");
+  const [walletId, setWalletId] = useState(wallets[0]?.id ?? "");
+  const [dueDays, setDueDays] = useState("90");
   const handleSave = () => {
     if (!amount || !lender) { Alert.alert("Fill required fields"); return; }
-    addLoan({ type, amount: parseFloat(amount), lender, dueDate: new Date(Date.now() + 90 * 86400000).toISOString(), walletId, active: true });
+    const dueDate = new Date(Date.now() + parseInt(dueDays || "90") * 86400000).toISOString();
+    addLoan({ type, amount: parseFloat(amount), lender, dueDate, walletId, active: true });
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     setAmount(""); setLender(""); onClose();
   };
@@ -139,6 +154,8 @@ function AddLoanModal({ visible, onClose }: { visible: boolean; onClose: () => v
           <TextInput style={[styles.input, { backgroundColor: c.cardElevated, color: c.text, borderColor: c.border }]} value={lender} onChangeText={setLender} placeholder="Name or institution" placeholderTextColor={c.textMuted} />
           <Text style={[styles.label, { color: c.textSecondary }]}>Amount (ETB)</Text>
           <TextInput style={[styles.input, { backgroundColor: c.cardElevated, color: c.text, borderColor: c.border }]} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={c.textMuted} />
+          <Text style={[styles.label, { color: c.textSecondary }]}>Due in (days)</Text>
+          <TextInput style={[styles.input, { backgroundColor: c.cardElevated, color: c.text, borderColor: c.border }]} value={dueDays} onChangeText={setDueDays} keyboardType="number-pad" placeholder="90" placeholderTextColor={c.textMuted} />
           <Text style={[styles.label, { color: c.textSecondary }]}>Receive into Wallet</Text>
           <View style={styles.chipRow}>
             {wallets.map((w) => (
@@ -164,13 +181,24 @@ export default function LoansScreen() {
   const insets = useSafeAreaInsets();
   const { c } = useTheme();
   const { loans } = useData();
+  const { canManageFinancials } = useAuth();
   const [showAdd, setShowAdd] = useState(false);
   const [paying, setPaying] = useState<Loan | null>(null);
+  const [datePreset, setDatePreset] = useState<DatePreset>("all");
   const bottomPad = Platform.OS === "web" ? 34 : insets.bottom;
-  const active = loans.filter((l) => l.active);
+
+  const dateRange = useMemo(() => getDateRange(datePreset), [datePreset]);
+  const filtered = useMemo(() =>
+    loans.filter((l) => inDateRange(l.dueDate, dateRange)),
+    [loans, dateRange]
+  );
+
+  const active = filtered.filter((l) => l.active);
   const total = active.reduce((s, l) => s + l.remaining, 0);
+
   return (
     <View style={[styles.root, { backgroundColor: c.background }]}>
+      <DateFilterBar selected={datePreset} onChange={setDatePreset} resultCount={filtered.length} style={{ marginTop: 8 }} />
       {total > 0 && (
         <View style={[styles.summaryCard, { backgroundColor: c.card, borderColor: c.loanLight }]}>
           <Text style={[styles.summaryLabel, { color: c.textSecondary }]}>Total Outstanding</Text>
@@ -179,18 +207,25 @@ export default function LoansScreen() {
         </View>
       )}
       <FlatList
-        data={loans}
+        data={filtered}
         keyExtractor={(l) => l.id}
         renderItem={({ item }) => <LoanCard loan={item} onPay={() => setPaying(item)} />}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 80 + bottomPad, gap: 12 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 80 + bottomPad, gap: 12 }}
         showsVerticalScrollIndicator={false}
-        ListEmptyComponent={<View style={styles.empty}><Feather name="trending-down" size={40} color={c.textMuted} /><Text style={[styles.emptyText, { color: c.textMuted }]}>No loans yet</Text></View>}
+        ListEmptyComponent={
+          <View style={styles.empty}>
+            <Feather name="trending-down" size={40} color={c.textMuted} />
+            <Text style={[styles.emptyText, { color: c.textMuted }]}>No loans{datePreset !== "all" ? " in this period" : " yet"}</Text>
+          </View>
+        }
       />
-      <Pressable onPress={() => setShowAdd(true)} style={[styles.fab, { bottom: 24 + bottomPad }]}>
-        <LinearGradient colors={[c.loan, "#EA580C"]} style={styles.fabGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
-          <Feather name="plus" size={22} color="#fff" />
-        </LinearGradient>
-      </Pressable>
+      {canManageFinancials() && (
+        <Pressable onPress={() => setShowAdd(true)} style={[styles.fab, { bottom: 24 + bottomPad }]}>
+          <LinearGradient colors={[c.loan, "#EA580C"]} style={styles.fabGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+            <Feather name="plus" size={22} color="#fff" />
+          </LinearGradient>
+        </Pressable>
+      )}
       <AddLoanModal visible={showAdd} onClose={() => setShowAdd(false)} />
       <PayLoanModal visible={!!paying} loan={paying} onClose={() => setPaying(null)} />
     </View>
@@ -199,7 +234,7 @@ export default function LoansScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  summaryCard: { marginHorizontal: 16, marginTop: 12, borderRadius: 16, padding: 16, borderWidth: 1 },
+  summaryCard: { marginHorizontal: 16, marginBottom: 8, borderRadius: 16, padding: 16, borderWidth: 1 },
   summaryLabel: { fontSize: 13 },
   summaryValue: { fontSize: 26, fontWeight: "800" as const, marginVertical: 4 },
   summarySub: { fontSize: 12 },

@@ -1,3 +1,5 @@
+import { useAuth } from "@/contexts/AuthContext";
+import DateFilterBar, { DatePreset, getDateRange, inDateRange } from "@/components/DateFilterBar";
 import { useData, type Goal, type GoalType } from "@/contexts/DataContext";
 import { useTheme, type ThemeColors } from "@/contexts/ThemeContext";
 import { Feather } from "@expo/vector-icons";
@@ -26,16 +28,23 @@ function GoalCard({ goal, onAddFunds, onDelete }: { goal: Goal; onAddFunds: () =
     <Pressable style={[styles.card, { borderColor: goal.color + "44" }]} onLongPress={onDelete}>
       <LinearGradient colors={[goal.color + "22", goal.color + "08"]} style={styles.cardGrad}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }}>
-          <View>
+          <View style={{ flex: 1 }}>
             <Text style={[styles.goalName, { color: c.text }]}>{goal.name}</Text>
             <Text style={[styles.goalType, { color: c.textSecondary }]}>{goal.type.replace("_", " ")}</Text>
           </View>
-          {goal.completed && (
+          {goal.completed ? (
             <View style={[styles.badge, { backgroundColor: c.incomeLight }]}>
               <Feather name="check-circle" size={12} color={c.income} />
               <Text style={[styles.badgeText, { color: c.income }]}>Achieved!</Text>
             </View>
-          )}
+          ) : goal.deadline ? (
+            <View style={[styles.badge, { backgroundColor: goal.color + "22" }]}>
+              <Feather name="calendar" size={11} color={goal.color} />
+              <Text style={[styles.badgeText, { color: goal.color }]}>
+                {new Date(goal.deadline).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+              </Text>
+            </View>
+          ) : null}
         </View>
         <View style={[styles.amountsRow, { borderTopColor: "#FFFFFF11" }]}>
           <View><Text style={[styles.amountLabel, { color: c.textMuted }]}>Current</Text><Text style={[styles.amountValue, { color: goal.color }]}>{fmt(goal.currentAmount)}</Text></View>
@@ -153,18 +162,29 @@ export default function GoalsScreen() {
   const insets = useSafeAreaInsets();
   const { c } = useTheme();
   const { goals, deleteGoal } = useData();
+  const { canManageFinancials, canDelete } = useAuth();
   const [showAdd, setShowAdd] = useState(false);
   const [addingFunds, setAddingFunds] = useState<Goal | null>(null);
+  const [datePreset, setDatePreset] = useState<DatePreset>("all");
   const bottomPad = Platform.OS === "web" ? 34 : insets.bottom;
+
+  const dateRange = useMemo(() => getDateRange(datePreset), [datePreset]);
+  const filtered = useMemo(() =>
+    goals.filter((g) => !g.deadline || inDateRange(g.deadline, dateRange) || datePreset === "all"),
+    [goals, dateRange, datePreset]
+  );
+
   return (
     <View style={[styles.root, { backgroundColor: c.background }]}>
+      <DateFilterBar selected={datePreset} onChange={setDatePreset} resultCount={filtered.length} style={{ marginTop: 8 }} />
       <FlatList
-        data={goals}
+        data={filtered}
         keyExtractor={(g) => g.id}
         renderItem={({ item }) => (
           <GoalCard goal={item}
             onAddFunds={() => setAddingFunds(item)}
             onDelete={() => {
+              if (!canDelete()) return;
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
               Alert.alert("Delete Goal", `Delete "${item.name}"?`, [
                 { text: "Cancel", style: "cancel" },
@@ -173,15 +193,22 @@ export default function GoalsScreen() {
             }}
           />
         )}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 80 + bottomPad, gap: 12 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 80 + bottomPad, gap: 12 }}
         showsVerticalScrollIndicator={false}
-        ListEmptyComponent={<View style={styles.empty}><Feather name="target" size={40} color={c.textMuted} /><Text style={[styles.emptyText, { color: c.textMuted }]}>No goals yet</Text></View>}
+        ListEmptyComponent={
+          <View style={styles.empty}>
+            <Feather name="target" size={40} color={c.textMuted} />
+            <Text style={[styles.emptyText, { color: c.textMuted }]}>No goals yet</Text>
+          </View>
+        }
       />
-      <Pressable onPress={() => setShowAdd(true)} style={[styles.fab, { bottom: 24 + bottomPad }]}>
-        <LinearGradient colors={["#F5A623", "#E67E22"]} style={styles.fabGrad}>
-          <Feather name="plus" size={22} color="#fff" />
-        </LinearGradient>
-      </Pressable>
+      {canManageFinancials() && (
+        <Pressable onPress={() => setShowAdd(true)} style={[styles.fab, { bottom: 24 + bottomPad }]}>
+          <LinearGradient colors={["#F5A623", "#E67E22"]} style={styles.fabGrad}>
+            <Feather name="plus" size={22} color="#fff" />
+          </LinearGradient>
+        </Pressable>
+      )}
       <AddGoalModal visible={showAdd} onClose={() => setShowAdd(false)} />
       <AddFundsModal visible={!!addingFunds} goal={addingFunds} onClose={() => setAddingFunds(null)} />
     </View>

@@ -1,3 +1,5 @@
+import { useAuth } from "@/contexts/AuthContext";
+import DateFilterBar, { DatePreset, getDateRange, inDateRange } from "@/components/DateFilterBar";
 import { useData, type Asset, type AssetCondition } from "@/contexts/DataContext";
 import { useTheme, type ThemeColors } from "@/contexts/ThemeContext";
 import { Feather } from "@expo/vector-icons";
@@ -11,6 +13,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 function fmt(n: number) { return `ETB ${n.toLocaleString("en-US")}`; }
+function fmtDate(s: string) { return new Date(s).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); }
 
 function getConditionColor(condition: AssetCondition, c: ThemeColors) {
   if (condition === "excellent") return c.income;
@@ -25,17 +28,18 @@ const CONDITIONS: { label: string; value: AssetCondition }[] = [
 ];
 const BRANCHES = ["Main Branch", "North Branch", "South Branch", "East Branch", "West Branch", "Online"];
 
-function AssetCard({ asset, onDelete }: { asset: Asset; onDelete: () => void }) {
+function AssetCard({ asset, onPress, onDelete }: { asset: Asset; onPress: () => void; onDelete: () => void }) {
   const { c } = useTheme();
   const condColor = getConditionColor(asset.condition, c);
   return (
-    <Pressable style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]} onLongPress={onDelete}>
+    <Pressable style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}
+      onPress={onPress} onLongPress={onDelete}>
       <View style={[styles.assetIcon, { backgroundColor: condColor + "22" }]}>
         <Feather name="package" size={20} color={condColor} />
       </View>
       <View style={{ flex: 1 }}>
         <Text style={[styles.assetName, { color: c.text }]}>{asset.name}</Text>
-        <Text style={[styles.assetBranch, { color: c.textMuted }]}>{asset.branch}</Text>
+        <Text style={[styles.assetMeta, { color: c.textMuted }]}>{asset.branch} · {fmtDate(asset.purchaseDate)}</Text>
         <View style={[styles.condBadge, { backgroundColor: condColor + "22" }]}>
           <Text style={[styles.condText, { color: condColor }]}>{asset.condition}</Text>
         </View>
@@ -45,23 +49,42 @@ function AssetCard({ asset, onDelete }: { asset: Asset; onDelete: () => void }) 
   );
 }
 
-function AddAssetModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+function AssetFormModal({ visible, existing, onClose }: { visible: boolean; existing?: Asset | null; onClose: () => void }) {
   const { c } = useTheme();
-  const { addAsset } = useData();
-  const [name, setName] = useState(""); const [value, setValue] = useState(""); const [condition, setCondition] = useState<AssetCondition>("good"); const [branch, setBranch] = useState("Main Branch");
+  const { addAsset, updateAsset } = useData();
+  const isEdit = !!existing;
+  const [name, setName] = useState(existing?.name ?? "");
+  const [value, setValue] = useState(existing?.value?.toString() ?? "");
+  const [condition, setCondition] = useState<AssetCondition>(existing?.condition ?? "good");
+  const [branch, setBranch] = useState(existing?.branch ?? "Main Branch");
+
+  React.useEffect(() => {
+    if (existing) {
+      setName(existing.name); setValue(existing.value.toString());
+      setCondition(existing.condition); setBranch(existing.branch);
+    } else {
+      setName(""); setValue(""); setCondition("good"); setBranch("Main Branch");
+    }
+  }, [existing]);
+
   const handleSave = () => {
     if (!name || !value) { Alert.alert("Fill required fields"); return; }
-    addAsset({ name, value: parseFloat(value), condition, branch, purchaseDate: new Date().toISOString() });
+    if (isEdit && existing) {
+      updateAsset(existing.id, { name, value: parseFloat(value), condition, branch });
+    } else {
+      addAsset({ name, value: parseFloat(value), condition, branch, purchaseDate: new Date().toISOString() });
+    }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setName(""); setValue(""); onClose();
+    onClose();
   };
+
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={styles.overlay} onPress={onClose} />
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={[styles.sheet, { backgroundColor: c.card }]}>
         <View style={[styles.handle, { backgroundColor: c.border }]} />
         <View style={styles.sheetHeader}>
-          <Text style={[styles.sheetTitle, { color: c.text }]}>Add Asset</Text>
+          <Text style={[styles.sheetTitle, { color: c.text }]}>{isEdit ? "Edit Asset" : "Add Asset"}</Text>
           <Pressable onPress={onClose}><Feather name="x" size={22} color={c.textSecondary} /></Pressable>
         </View>
         <ScrollView showsVerticalScrollIndicator={false}>
@@ -92,7 +115,7 @@ function AddAssetModal({ visible, onClose }: { visible: boolean; onClose: () => 
           </View>
           <Pressable onPress={handleSave} style={styles.saveBtn}>
             <LinearGradient colors={[c.transfer, "#2563EB"]} style={styles.saveBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
-              <Text style={[styles.saveBtnText, { color: "#fff" }]}>Add Asset</Text>
+              <Text style={[styles.saveBtnText, { color: "#fff" }]}>{isEdit ? "Save Changes" : "Add Asset"}</Text>
             </LinearGradient>
           </Pressable>
           <View style={{ height: 20 }} />
@@ -106,54 +129,102 @@ export default function AssetsScreen() {
   const insets = useSafeAreaInsets();
   const { c } = useTheme();
   const { assets, deleteAsset } = useData();
-  const [showAdd, setShowAdd] = useState(false);
+  const { canManageFinancials, canDelete } = useAuth();
+  const [showForm, setShowForm] = useState(false);
+  const [editingAsset, setEditingAsset] = useState<Asset | null>(null);
+  const [datePreset, setDatePreset] = useState<DatePreset>("all");
+  const [search, setSearch] = useState("");
   const bottomPad = Platform.OS === "web" ? 34 : insets.bottom;
-  const totalValue = assets.reduce((s, a) => s + a.value, 0);
+
+  const dateRange = useMemo(() => getDateRange(datePreset), [datePreset]);
+  const filtered = useMemo(() => {
+    let list = assets.filter((a) => inDateRange(a.purchaseDate, dateRange));
+    if (search.trim()) {
+      const q = search.toLowerCase();
+      list = list.filter((a) => a.name.toLowerCase().includes(q) || a.branch.toLowerCase().includes(q));
+    }
+    return list;
+  }, [assets, dateRange, search]);
+
+  const totalValue = filtered.reduce((s, a) => s + a.value, 0);
+
+  const handleDelete = (asset: Asset) => {
+    if (!canDelete()) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    Alert.alert("Delete Asset", `Remove "${asset.name}"?`, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: () => deleteAsset(asset.id) },
+    ]);
+  };
+
   return (
     <View style={[styles.root, { backgroundColor: c.background }]}>
-      {assets.length > 0 && (
+      {/* Search bar */}
+      <View style={[styles.searchBar, { backgroundColor: c.card, borderColor: c.border }]}>
+        <Feather name="search" size={16} color={c.textMuted} style={{ marginRight: 8 }} />
+        <TextInput style={[styles.searchInput, { color: c.text }]} value={search} onChangeText={setSearch} placeholder="Search assets..." placeholderTextColor={c.textMuted} />
+        {search.length > 0 && <Pressable onPress={() => setSearch("")}><Feather name="x" size={16} color={c.textMuted} /></Pressable>}
+      </View>
+
+      <DateFilterBar selected={datePreset} onChange={setDatePreset} resultCount={filtered.length} />
+
+      {filtered.length > 0 && (
         <View style={[styles.summaryCard, { backgroundColor: c.card, borderColor: c.border }]}>
           <Text style={[styles.summaryLabel, { color: c.textSecondary }]}>Total Asset Value</Text>
           <Text style={[styles.summaryValue, { color: c.transfer }]}>{fmt(totalValue)}</Text>
-          <Text style={[styles.summarySub, { color: c.textMuted }]}>{assets.length} asset{assets.length !== 1 ? "s" : ""}</Text>
+          <Text style={[styles.summarySub, { color: c.textMuted }]}>{filtered.length} asset{filtered.length !== 1 ? "s" : ""}</Text>
         </View>
       )}
+
       <FlatList
-        data={assets}
+        data={filtered}
         keyExtractor={(a) => a.id}
         renderItem={({ item }) => (
-          <AssetCard asset={item} onDelete={() => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-            Alert.alert("Delete Asset", `Remove "${item.name}"?`, [
-              { text: "Cancel", style: "cancel" },
-              { text: "Delete", style: "destructive", onPress: () => deleteAsset(item.id) },
-            ]);
-          }} />
+          <AssetCard
+            asset={item}
+            onPress={() => { if (canManageFinancials()) { setEditingAsset(item); setShowForm(true); } }}
+            onDelete={() => handleDelete(item)}
+          />
         )}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 80 + bottomPad, gap: 10 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 80 + bottomPad, gap: 10 }}
         showsVerticalScrollIndicator={false}
-        ListEmptyComponent={<View style={styles.empty}><Feather name="package" size={40} color={c.textMuted} /><Text style={[styles.emptyText, { color: c.textMuted }]}>No assets tracked</Text></View>}
+        ListEmptyComponent={
+          <View style={styles.empty}>
+            <Feather name="package" size={40} color={c.textMuted} />
+            <Text style={[styles.emptyText, { color: c.textMuted }]}>No assets{datePreset !== "all" ? " in this period" : " tracked"}</Text>
+          </View>
+        }
       />
-      <Pressable onPress={() => setShowAdd(true)} style={[styles.fab, { bottom: 24 + bottomPad }]}>
-        <LinearGradient colors={[c.transfer, "#2563EB"]} style={styles.fabGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
-          <Feather name="plus" size={22} color="#fff" />
-        </LinearGradient>
-      </Pressable>
-      <AddAssetModal visible={showAdd} onClose={() => setShowAdd(false)} />
+
+      {canManageFinancials() && (
+        <Pressable onPress={() => { setEditingAsset(null); setShowForm(true); }} style={[styles.fab, { bottom: 24 + bottomPad }]}>
+          <LinearGradient colors={[c.transfer, "#2563EB"]} style={styles.fabGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+            <Feather name="plus" size={22} color="#fff" />
+          </LinearGradient>
+        </Pressable>
+      )}
+
+      <AssetFormModal
+        visible={showForm}
+        existing={editingAsset}
+        onClose={() => { setShowForm(false); setEditingAsset(null); }}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  summaryCard: { marginHorizontal: 16, marginTop: 12, borderRadius: 16, padding: 16, borderWidth: 1, marginBottom: 4 },
+  searchBar: { flexDirection: "row", alignItems: "center", marginHorizontal: 16, marginTop: 12, borderRadius: 12, paddingHorizontal: 14, height: 44, marginBottom: 8, borderWidth: 1 },
+  searchInput: { flex: 1, fontSize: 14 },
+  summaryCard: { marginHorizontal: 16, marginBottom: 8, borderRadius: 16, padding: 16, borderWidth: 1 },
   summaryLabel: { fontSize: 13 },
   summaryValue: { fontSize: 24, fontWeight: "800" as const, marginVertical: 4 },
   summarySub: { fontSize: 12 },
   card: { flexDirection: "row", alignItems: "center", gap: 14, borderRadius: 14, padding: 14, borderWidth: 1 },
   assetIcon: { width: 46, height: 46, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   assetName: { fontSize: 14, fontWeight: "600" as const },
-  assetBranch: { fontSize: 12, marginTop: 2 },
+  assetMeta: { fontSize: 11, marginTop: 2 },
   condBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 12, alignSelf: "flex-start" as const, marginTop: 4 },
   condText: { fontSize: 11, fontWeight: "600" as const, textTransform: "capitalize" as const },
   assetValue: { fontSize: 14, fontWeight: "700" as const },

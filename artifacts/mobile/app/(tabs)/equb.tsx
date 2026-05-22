@@ -1,4 +1,5 @@
 import { useAuth } from "@/contexts/AuthContext";
+import DateFilterBar, { DatePreset, getDateRange, inDateRange } from "@/components/DateFilterBar";
 import { useData, type Equb, type EqubInterval } from "@/contexts/DataContext";
 import { useTheme, type ThemeColors } from "@/contexts/ThemeContext";
 import { Feather } from "@expo/vector-icons";
@@ -29,7 +30,7 @@ function EqubCard({ equb, onPay }: { equb: Equb; onPay: () => void }) {
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }}>
           <View>
             <Text style={[styles.equbName, { color: c.text }]}>{equb.name}</Text>
-            <Text style={[styles.equbSub, { color: c.textSecondary }]}>{equb.members} members · {equb.interval.replace("_", " ")}</Text>
+            <Text style={[styles.equbSub, { color: c.textSecondary }]}>{equb.members} members · {equb.interval.replace(/_/g, " ")}</Text>
           </View>
           <View style={[styles.roundBadge, { backgroundColor: c.equb + "33" }]}>
             <Text style={[styles.roundText, { color: c.equb }]}>Round {equb.currentRound}/{equb.members}</Text>
@@ -43,7 +44,7 @@ function EqubCard({ equb, onPay }: { equb: Equb; onPay: () => void }) {
         <View style={[styles.progressBar, { backgroundColor: c.equb + "22" }]}>
           <View style={[styles.progressFill, { width: `${Math.round(progress * 100)}%` as `${number}%`, backgroundColor: c.equb }]} />
         </View>
-        <Text style={[styles.progressLabel, { color: c.textMuted }]}>{Math.round(progress * 100)}% complete</Text>
+        <Text style={[styles.progressLabel, { color: c.textMuted }]}>{Math.round(progress * 100)}% complete · {equb.payments.length} rounds paid</Text>
         {equb.active && equb.currentRound <= equb.members && (
           <Pressable onPress={onPay} style={[styles.payBtn, { borderTopColor: c.equb + "22" }]}>
             <Text style={[styles.payBtnText, { color: c.equb }]}>Pay Round {equb.currentRound}</Text>
@@ -81,7 +82,7 @@ function PayRoundModal({ visible, equb, onClose }: { visible: boolean; equb: Equ
         </View>
         <ScrollView showsVerticalScrollIndicator={false}>
           <View style={[styles.amountPreview, { backgroundColor: c.equb + "22" }]}>
-            <Text style={[styles.amountLabel, { color: c.textSecondary }]}>Contribution Amount</Text>
+            <Text style={[styles.amountLabel, { color: c.textSecondary }]}>Contribution</Text>
             <Text style={[styles.amountValue, { color: c.equb }]}>{fmt(equb.contribution)}</Text>
           </View>
           <Text style={[styles.label, { color: c.textSecondary }]}>Pay from Wallet</Text>
@@ -94,12 +95,12 @@ function PayRoundModal({ visible, equb, onClose }: { visible: boolean; equb: Equ
               </Pressable>
             ))}
           </View>
-          <Text style={[styles.label, { color: c.textSecondary }]}>Are you winning this round?</Text>
+          <Text style={[styles.label, { color: c.textSecondary }]}>Winning this round?</Text>
           <View style={styles.chipRow}>
             {([true, false] as const).map((v) => (
               <Pressable key={String(v)} onPress={() => setWon(v)}
                 style={[styles.chip, { backgroundColor: c.cardElevated, borderColor: c.border }, won === v && { backgroundColor: v ? c.incomeLight : c.expenseLight, borderColor: v ? c.income : c.expense }]}>
-                <Text style={[styles.chipText, { color: c.textSecondary }, won === v && { color: v ? c.income : c.expense }]}>{v ? "Yes — Winning!" : "No"}</Text>
+                <Text style={[styles.chipText, { color: c.textSecondary }, won === v && { color: v ? c.income : c.expense }]}>{v ? "Yes — I'm winning!" : "No"}</Text>
               </Pressable>
             ))}
           </View>
@@ -115,7 +116,7 @@ function PayRoundModal({ visible, equb, onClose }: { visible: boolean; equb: Equ
                 ))}
               </View>
               <View style={[styles.amountPreview, { backgroundColor: c.incomeLight }]}>
-                <Text style={[styles.amountLabel, { color: c.textSecondary }]}>Net Pool (you receive)</Text>
+                <Text style={[styles.amountLabel, { color: c.textSecondary }]}>Net Pool you receive</Text>
                 <Text style={[styles.amountValue, { color: c.income }]}>{fmt((equb.members - 1) * equb.contribution)}</Text>
               </View>
             </>
@@ -135,7 +136,10 @@ function PayRoundModal({ visible, equb, onClose }: { visible: boolean; equb: Equ
 function AddEqubModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const { c } = useTheme();
   const { addEqub } = useData();
-  const [name, setName] = useState(""); const [members, setMembers] = useState(""); const [contribution, setContribution] = useState(""); const [interval, setInterval] = useState<EqubInterval>("monthly");
+  const [name, setName] = useState("");
+  const [members, setMembers] = useState("");
+  const [contribution, setContribution] = useState("");
+  const [interval, setInterval] = useState<EqubInterval>("monthly");
   const handleSave = () => {
     if (!name.trim() || !members || !contribution) { Alert.alert("Fill all fields"); return; }
     addEqub({ name, members: parseInt(members), contribution: parseFloat(contribution), startDate: new Date().toISOString(), interval, active: true });
@@ -153,7 +157,7 @@ function AddEqubModal({ visible, onClose }: { visible: boolean; onClose: () => v
         </View>
         <ScrollView showsVerticalScrollIndicator={false}>
           <Text style={[styles.label, { color: c.textSecondary }]}>Equb Name</Text>
-          <TextInput style={[styles.input, { backgroundColor: c.cardElevated, color: c.text, borderColor: c.border }]} value={name} onChangeText={setName} placeholder="e.g. Monthly Savings Equb" placeholderTextColor={c.textMuted} />
+          <TextInput style={[styles.input, { backgroundColor: c.cardElevated, color: c.text, borderColor: c.border }]} value={name} onChangeText={setName} placeholder="e.g. Monthly Staff Equb" placeholderTextColor={c.textMuted} />
           <Text style={[styles.label, { color: c.textSecondary }]}>Number of Members</Text>
           <TextInput style={[styles.input, { backgroundColor: c.cardElevated, color: c.text, borderColor: c.border }]} value={members} onChangeText={setMembers} keyboardType="number-pad" placeholder="5" placeholderTextColor={c.textMuted} />
           <Text style={[styles.label, { color: c.textSecondary }]}>Contribution per Round (ETB)</Text>
@@ -189,26 +193,45 @@ export default function EqubScreen() {
   const insets = useSafeAreaInsets();
   const { c } = useTheme();
   const { equbs } = useData();
+  const { canManageFinancials } = useAuth();
   const [showAdd, setShowAdd] = useState(false);
   const [payingEqub, setPayingEqub] = useState<Equb | null>(null);
+  const [datePreset, setDatePreset] = useState<DatePreset>("all");
   const topPad = Platform.OS === "web" ? 67 : insets.top;
+
+  const dateRange = useMemo(() => getDateRange(datePreset), [datePreset]);
+  const filtered = useMemo(() =>
+    equbs.filter((e) => inDateRange(e.startDate, dateRange)),
+    [equbs, dateRange]
+  );
+
   return (
     <View style={[styles.root, { backgroundColor: c.background }]}>
       <View style={[styles.topBar, { paddingTop: topPad + 12 }]}>
         <Text style={[styles.pageTitle, { color: c.text }]}>Equb</Text>
-        <Pressable onPress={() => setShowAdd(true)} style={styles.addBtn}>
-          <LinearGradient colors={[c.equb, "#7C3AED"]} style={styles.addBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
-            <Feather name="plus" size={18} color="#fff" />
-          </LinearGradient>
-        </Pressable>
+        {canManageFinancials() && (
+          <Pressable onPress={() => setShowAdd(true)} style={styles.addBtn}>
+            <LinearGradient colors={[c.equb, "#7C3AED"]} style={styles.addBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+              <Feather name="plus" size={18} color="#fff" />
+            </LinearGradient>
+          </Pressable>
+        )}
       </View>
+
+      <DateFilterBar selected={datePreset} onChange={setDatePreset} resultCount={filtered.length} />
+
       <FlatList
-        data={equbs}
+        data={filtered}
         keyExtractor={(e) => e.id}
         renderItem={({ item }) => <EqubCard equb={item} onPay={() => setPayingEqub(item)} />}
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 100 + (Platform.OS === "web" ? 34 : insets.bottom), gap: 12 }}
         showsVerticalScrollIndicator={false}
-        ListEmptyComponent={<View style={styles.empty}><Feather name="users" size={40} color={c.textMuted} /><Text style={[styles.emptyText, { color: c.textMuted }]}>No Equbs yet</Text></View>}
+        ListEmptyComponent={
+          <View style={styles.empty}>
+            <Feather name="users" size={40} color={c.textMuted} />
+            <Text style={[styles.emptyText, { color: c.textMuted }]}>No Equbs{datePreset !== "all" ? " in this period" : " yet"}</Text>
+          </View>
+        }
       />
       <AddEqubModal visible={showAdd} onClose={() => setShowAdd(false)} />
       <PayRoundModal visible={!!payingEqub} equb={payingEqub} onClose={() => setPayingEqub(null)} />

@@ -7,7 +7,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
 import React, { useMemo, useState } from "react";
 import {
-  FlatList, Platform, Pressable, ScrollView,
+  FlatList, Modal, Platform, Pressable, ScrollView,
   StyleSheet, Text, View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -172,6 +172,123 @@ const txStyles = StyleSheet.create({
   amount: { fontSize: 13, fontWeight: "700" as const },
 });
 
+// ── Notifications Modal ────────────────────────────────────────────────────────
+function NotificationsModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const { c } = useTheme();
+  const { getUpcomingPayments, activityLogs } = useData();
+  const upcoming = getUpcomingPayments();
+  const urgent = upcoming.filter((u) => u.daysLeft <= 3);
+  const soon = upcoming.filter((u) => u.daysLeft > 3 && u.daysLeft <= 14);
+  const recentLogs = activityLogs.slice(0, 5);
+  const icons = { equb: "users", loan: "trending-down", recurring: "repeat" } as const;
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <Pressable style={{ flex: 1, backgroundColor: "#00000066" }} onPress={onClose} />
+      <View style={[notifStyles.sheet, { backgroundColor: c.card }]}>
+        <View style={[notifStyles.handle, { backgroundColor: c.border }]} />
+        <View style={notifStyles.header}>
+          <Text style={[notifStyles.title, { color: c.text }]}>Notifications</Text>
+          <Pressable onPress={onClose} style={[notifStyles.closeBtn, { backgroundColor: c.cardElevated }]}>
+            <Feather name="x" size={16} color={c.textSecondary} />
+          </Pressable>
+        </View>
+        <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: "80%" }}>
+          {urgent.length > 0 && (
+            <View style={notifStyles.section}>
+              <View style={notifStyles.sectionLabel}>
+                <View style={[notifStyles.dot, { backgroundColor: c.expense }]} />
+                <Text style={[notifStyles.sectionTitle, { color: c.expense }]}>Urgent — Due in ≤3 days</Text>
+              </View>
+              {urgent.map((u) => (
+                <View key={u.id} style={[notifStyles.item, { backgroundColor: c.expenseLight + "66", borderColor: c.expense + "33" }]}>
+                  <View style={[notifStyles.icon, { backgroundColor: c.expenseLight }]}>
+                    <Feather name={icons[u.type]} size={14} color={c.expense} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[notifStyles.itemName, { color: c.text }]}>{u.name}</Text>
+                    <Text style={[notifStyles.itemSub, { color: c.expense }]}>
+                      {u.daysLeft === 0 ? "Due today!" : `Due in ${u.daysLeft} day${u.daysLeft !== 1 ? "s" : ""}`}
+                    </Text>
+                  </View>
+                  <Text style={[notifStyles.itemAmt, { color: c.expense }]}>ETB {u.amount.toLocaleString()}</Text>
+                </View>
+              ))}
+            </View>
+          )}
+          {soon.length > 0 && (
+            <View style={notifStyles.section}>
+              <View style={notifStyles.sectionLabel}>
+                <View style={[notifStyles.dot, { backgroundColor: c.accent }]} />
+                <Text style={[notifStyles.sectionTitle, { color: c.accent }]}>Coming Soon</Text>
+              </View>
+              {soon.map((u) => (
+                <View key={u.id} style={[notifStyles.item, { backgroundColor: c.accentLight + "66", borderColor: c.accent + "22" }]}>
+                  <View style={[notifStyles.icon, { backgroundColor: c.accentLight }]}>
+                    <Feather name={icons[u.type]} size={14} color={c.accent} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[notifStyles.itemName, { color: c.text }]}>{u.name}</Text>
+                    <Text style={[notifStyles.itemSub, { color: c.textSecondary }]}>Due in {u.daysLeft} days</Text>
+                  </View>
+                  <Text style={[notifStyles.itemAmt, { color: c.accent }]}>ETB {u.amount.toLocaleString()}</Text>
+                </View>
+              ))}
+            </View>
+          )}
+          {urgent.length === 0 && soon.length === 0 && (
+            <View style={[notifStyles.section, { alignItems: "center", paddingVertical: 20 }]}>
+              <Feather name="check-circle" size={32} color={c.income} />
+              <Text style={[notifStyles.sectionTitle, { color: c.income, marginTop: 8 }]}>All clear!</Text>
+              <Text style={[notifStyles.itemSub, { color: c.textMuted, textAlign: "center", marginTop: 4 }]}>No urgent payments due</Text>
+            </View>
+          )}
+          {recentLogs.length > 0 && (
+            <View style={notifStyles.section}>
+              <View style={notifStyles.sectionLabel}>
+                <View style={[notifStyles.dot, { backgroundColor: c.textSecondary }]} />
+                <Text style={[notifStyles.sectionTitle, { color: c.textSecondary }]}>Recent Activity</Text>
+              </View>
+              {recentLogs.map((log) => {
+                const color = log.action === "created" ? c.income : log.action === "deleted" ? c.expense : log.action === "paid" ? c.primary : c.textSecondary;
+                return (
+                  <View key={log.id} style={[notifStyles.item, { backgroundColor: c.cardElevated, borderColor: c.border }]}>
+                    <View style={[notifStyles.icon, { backgroundColor: color + "22" }]}>
+                      <Feather name={log.action === "created" ? "plus-circle" : log.action === "deleted" ? "trash-2" : log.action === "paid" ? "credit-card" : "edit-2"} size={13} color={color} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[notifStyles.itemName, { color: c.text }]} numberOfLines={1}>{log.description}</Text>
+                      <Text style={[notifStyles.itemSub, { color: c.textMuted }]}>{log.actor} · {log.entityType}</Text>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+          <View style={{ height: 30 }} />
+        </ScrollView>
+      </View>
+    </Modal>
+  );
+}
+
+const notifStyles = StyleSheet.create({
+  sheet: { borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20 },
+  handle: { width: 40, height: 4, borderRadius: 2, alignSelf: "center", marginBottom: 16 },
+  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 },
+  title: { fontSize: 18, fontWeight: "800" as const },
+  closeBtn: { width: 32, height: 32, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  section: { marginBottom: 16 },
+  sectionLabel: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 8 },
+  dot: { width: 7, height: 7, borderRadius: 3.5 },
+  sectionTitle: { fontSize: 12, fontWeight: "700" as const, letterSpacing: 0.3 },
+  item: { flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 12, padding: 12, borderWidth: 1, marginBottom: 6 },
+  icon: { width: 32, height: 32, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  itemName: { fontSize: 13, fontWeight: "600" as const },
+  itemSub: { fontSize: 11, marginTop: 2 },
+  itemAmt: { fontSize: 12, fontWeight: "700" as const },
+});
+
 // ── Main screen ───────────────────────────────────────────────────────────────
 export default function DashboardScreen() {
   const insets = useSafeAreaInsets();
@@ -186,6 +303,7 @@ export default function DashboardScreen() {
   } = useData();
 
   const [balanceHidden, setBalanceHidden] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
   const topPad = Platform.OS === "web" ? 67 : insets.top;
   const bottomPad = Platform.OS === "web" ? 34 : insets.bottom;
 
@@ -241,8 +359,9 @@ export default function DashboardScreen() {
             <View style={[styles.datePill, { backgroundColor: c.card, borderColor: c.border }]}>
               <Text style={[styles.dateText, { color: c.textSecondary }]}>{getDateStr()}</Text>
             </View>
-            <Pressable style={[styles.iconBtn, { backgroundColor: c.card, borderColor: c.border }]}>
-              <Feather name="bell" size={17} color={c.textSecondary} />
+            <Pressable style={[styles.iconBtn, { backgroundColor: c.card, borderColor: c.border }]}
+              onPress={() => { Haptics.selectionAsync(); setShowNotifications(true); }}>
+              <Feather name="bell" size={17} color={urgentCount > 0 ? c.expense : c.textSecondary} />
               {urgentCount > 0 && <View style={[styles.notifDot, { backgroundColor: c.expense }]}><Text style={styles.notifCount}>{urgentCount}</Text></View>}
             </Pressable>
           </View>
@@ -453,6 +572,7 @@ export default function DashboardScreen() {
           </View>
         </View>
       </ScrollView>
+      <NotificationsModal visible={showNotifications} onClose={() => setShowNotifications(false)} />
     </View>
   );
 }
