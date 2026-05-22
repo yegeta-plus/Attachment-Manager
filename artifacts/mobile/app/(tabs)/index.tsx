@@ -1,35 +1,91 @@
 import { useAuth } from "@/contexts/AuthContext";
-import { useData, type UpcomingPayment, type Wallet } from "@/contexts/DataContext";
+import { useData, type Transaction, type UpcomingPayment, type Wallet } from "@/contexts/DataContext";
 import { useTheme, type ThemeColors } from "@/contexts/ThemeContext";
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
 import React, { useMemo, useState } from "react";
-import { FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  FlatList, Platform, Pressable, ScrollView,
+  StyleSheet, Text, View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-function fmt(n: number) { return `ETB ${n.toLocaleString("en-US")}`; }
-function fmtShort(n: number) {
-  if (n >= 1000000) return `ETB ${(n / 1000000).toFixed(1)}M`;
-  if (n >= 1000) return `ETB ${(n / 1000).toFixed(0)}K`;
+// ── Formatters ────────────────────────────────────────────────────────────────
+function fmtFull(n: number) { return `ETB ${n.toLocaleString("en-US")}`; }
+function fmtCompact(n: number) {
+  if (n >= 1_000_000) return `ETB ${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `ETB ${(n / 1_000).toFixed(1)}K`;
   return `ETB ${n.toLocaleString()}`;
 }
+function fmtDate(s: string) {
+  return new Date(s).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+function getTrend(current: number, prev: number): { pct: number; up: boolean } {
+  if (prev === 0) return { pct: 0, up: true };
+  const pct = Math.round(((current - prev) / prev) * 100);
+  return { pct: Math.abs(pct), up: pct >= 0 };
+}
+function getGreeting() {
+  const h = new Date().getHours();
+  if (h < 12) return "Good morning";
+  if (h < 17) return "Good afternoon";
+  return "Good evening";
+}
+function getDateStr() {
+  return new Date().toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+}
 
-function BarChart({ income, expense, labels }: { income: number[]; expense: number[]; labels: string[] }) {
+// ── Sub-components ─────────────────────────────────────────────────────────────
+function KPICard({ label, value, prev, icon, color, light }: {
+  label: string; value: number; prev: number;
+  icon: string; color: string; light: string;
+}) {
   const { c } = useTheme();
-  const maxVal = Math.max(...income, ...expense, 1);
+  const trend = getTrend(value, prev);
+  return (
+    <View style={[kpiStyles.card, { backgroundColor: c.card, borderColor: c.border }]}>
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }}>
+        <View style={[kpiStyles.iconBox, { backgroundColor: light }]}>
+          <Feather name={icon as "trending-up"} size={14} color={color} />
+        </View>
+        {prev > 0 && (
+          <View style={[kpiStyles.trendBadge, { backgroundColor: trend.up ? "#22C55E18" : "#EF444418" }]}>
+            <Feather name={trend.up ? "arrow-up-right" : "arrow-down-right"} size={10} color={trend.up ? "#22C55E" : "#EF4444"} />
+            <Text style={[kpiStyles.trendText, { color: trend.up ? "#22C55E" : "#EF4444" }]}>{trend.pct}%</Text>
+          </View>
+        )}
+      </View>
+      <Text style={[kpiStyles.value, { color }]}>{fmtCompact(value)}</Text>
+      <Text style={[kpiStyles.label, { color: c.textMuted }]}>{label}</Text>
+    </View>
+  );
+}
+
+const kpiStyles = StyleSheet.create({
+  card: { flex: 1, borderRadius: 14, padding: 12, borderWidth: 1 },
+  iconBox: { width: 30, height: 30, borderRadius: 9, alignItems: "center", justifyContent: "center" },
+  trendBadge: { flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 8 },
+  trendText: { fontSize: 10, fontWeight: "700" as const },
+  value: { fontSize: 17, fontWeight: "800" as const, marginTop: 10, letterSpacing: -0.3 },
+  label: { fontSize: 11, marginTop: 3 },
+});
+
+function CashFlowChart({ income, expense, labels }: { income: number[]; expense: number[]; labels: string[] }) {
+  const { c } = useTheme();
+  const max = Math.max(...income, ...expense, 1);
   return (
     <View>
-      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 4, height: 60, marginBottom: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 3, height: 56 }}>
         {income.map((val, i) => (
           <View key={i} style={{ flex: 1, flexDirection: "row", alignItems: "flex-end", gap: 1 }}>
-            <View style={{ flex: 1, height: Math.max(4, (val / maxVal) * 60), backgroundColor: c.income, borderRadius: 3, opacity: 0.85 }} />
-            <View style={{ flex: 1, height: Math.max(4, (expense[i] / maxVal) * 60), backgroundColor: c.expense, borderRadius: 3, opacity: 0.65 }} />
+            <View style={{ flex: 1, height: Math.max(4, (val / max) * 56), backgroundColor: c.income, borderRadius: 3, opacity: 0.85 }} />
+            <View style={{ flex: 1, height: Math.max(4, (expense[i] / max) * 56), backgroundColor: c.expense, borderRadius: 3, opacity: 0.65 }} />
           </View>
         ))}
       </View>
-      <View style={{ flexDirection: "row" }}>
+      <View style={{ flexDirection: "row", marginTop: 6 }}>
         {labels.map((l, i) => (
           <Text key={i} style={{ flex: 1, textAlign: "center", fontSize: 10, color: c.textMuted }}>{l}</Text>
         ))}
@@ -38,71 +94,100 @@ function BarChart({ income, expense, labels }: { income: number[]; expense: numb
   );
 }
 
-function HealthCircle({ score }: { score: number }) {
+function ObligationRow({ item }: { item: UpcomingPayment }) {
   const { c } = useTheme();
-  const color = score >= 70 ? c.income : score >= 40 ? c.accent : c.expense;
-  const label = score >= 70 ? "Healthy" : score >= 40 ? "Fair" : "At Risk";
+  const urgent = item.daysLeft <= 5;
+  const color = urgent ? c.expense : item.daysLeft <= 10 ? c.accent : c.textSecondary;
+  const icons = { equb: "users", loan: "trending-down", recurring: "repeat" };
   return (
-    <View style={{ alignItems: "center", justifyContent: "center", marginVertical: 4 }}>
-      <View style={{ width: 88, height: 88, borderRadius: 44, borderWidth: 6, borderColor: color + "44", alignItems: "center", justifyContent: "center" }}>
-        <View style={{ width: 72, height: 72, borderRadius: 36, borderWidth: 4, borderColor: color, borderTopColor: "transparent", alignItems: "center", justifyContent: "center" }}>
-          <Text style={{ fontSize: 18, fontWeight: "800", color, textAlign: "center" }}>{score}%</Text>
-          <Text style={{ fontSize: 9, color: color + "AA", textAlign: "center" }}>{label}</Text>
-        </View>
+    <View style={[oblStyles.row, { borderBottomColor: c.border + "55" }]}>
+      <View style={[oblStyles.icon, { backgroundColor: color + "22" }]}>
+        <Feather name={icons[item.type] as "users"} size={13} color={color} />
       </View>
+      <View style={{ flex: 1 }}>
+        <Text style={[oblStyles.name, { color: c.text }]} numberOfLines={1}>{item.name}</Text>
+        <Text style={[oblStyles.due, { color }]}>
+          {item.daysLeft === 0 ? "Due today!" : item.daysLeft === 1 ? "Due tomorrow" : `Due in ${item.daysLeft} days`}
+        </Text>
+      </View>
+      <Text style={[oblStyles.amount, { color }]}>{fmtCompact(item.amount)}</Text>
     </View>
   );
 }
+const oblStyles = StyleSheet.create({
+  row: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 9, borderBottomWidth: 1 },
+  icon: { width: 30, height: 30, borderRadius: 9, alignItems: "center", justifyContent: "center" },
+  name: { fontSize: 13, fontWeight: "600" as const },
+  due: { fontSize: 11, marginTop: 1 },
+  amount: { fontSize: 13, fontWeight: "700" as const },
+});
 
-function WalletCarouselItem({ wallet, hidden }: { wallet: Wallet; hidden: boolean }) {
+function WalletPill({ wallet }: { wallet: Wallet }) {
   const { c } = useTheme();
-  const styles = useMemo(() => makeStyles(c), [c]);
   return (
-    <Pressable style={[styles.walletCard, { borderColor: wallet.color + "44" }]} onPress={() => router.push("/(tabs)/wallets")}>
-      <View style={[styles.walletIcon, { backgroundColor: wallet.color + "22" }]}>
-        <Feather name={wallet.icon as "credit-card"} size={18} color={wallet.color} />
+    <Pressable style={[walStyles.pill, { backgroundColor: c.card, borderColor: wallet.color + "55" }]}
+      onPress={() => router.push("/(tabs)/wallets")}>
+      <View style={[walStyles.dot, { backgroundColor: wallet.color }]} />
+      <View>
+        <Text style={[walStyles.name, { color: c.textSecondary }]}>{wallet.name}</Text>
+        <Text style={[walStyles.balance, { color: wallet.color }]}>{fmtCompact(wallet.balance)}</Text>
       </View>
-      <Text style={styles.walletName}>{wallet.name}</Text>
-      <Text style={[styles.walletBalance, { color: wallet.color }]}>
-        {hidden ? "•••••" : fmtShort(wallet.balance)}
-      </Text>
     </Pressable>
   );
 }
+const walStyles = StyleSheet.create({
+  pill: { paddingHorizontal: 14, paddingVertical: 12, borderRadius: 14, borderWidth: 1, minWidth: 130, gap: 8, flexDirection: "row", alignItems: "center" },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  name: { fontSize: 11, fontWeight: "500" as const },
+  balance: { fontSize: 14, fontWeight: "700" as const, marginTop: 1 },
+});
 
-function UpcomingItem({ item }: { item: UpcomingPayment }) {
+function RecentTxRow({ tx }: { tx: Transaction }) {
   const { c } = useTheme();
-  const styles = useMemo(() => makeStyles(c), [c]);
-  const typeColor = item.type === "equb" ? c.equb : item.type === "loan" ? c.loan : c.primary;
-  const typeIcon = item.type === "equb" ? "users" : item.type === "loan" ? "trending-down" : "repeat";
+  const { getWallet } = useData();
+  const wallet = getWallet(tx.walletId);
+  const isIn = tx.type === "income" || tx.type === "equb_payout" || tx.type === "loan_received";
+  const isTransfer = tx.type === "transfer";
+  const color = isIn ? c.income : isTransfer ? c.transfer : c.expense;
+  const icon = isIn ? "arrow-down-left" : isTransfer ? "repeat" : "arrow-up-right";
+  const sign = isIn ? "+" : isTransfer ? "" : "-";
   return (
-    <View style={styles.upcomingItem}>
-      <View style={[styles.upcomingIcon, { backgroundColor: typeColor + "22" }]}>
-        <Feather name={typeIcon as "users"} size={16} color={typeColor} />
+    <View style={[txStyles.row, { borderBottomColor: c.border + "55" }]}>
+      <View style={[txStyles.icon, { backgroundColor: color + "22" }]}>
+        <Feather name={icon as "repeat"} size={14} color={color} />
       </View>
       <View style={{ flex: 1 }}>
-        <Text style={styles.upcomingName} numberOfLines={1}>{item.name}</Text>
-        <Text style={styles.upcomingDue}>{item.daysLeft === 0 ? "Due today" : `In ${item.daysLeft} days`}</Text>
+        <Text style={[txStyles.cat, { color: c.text }]} numberOfLines={1}>{tx.category}</Text>
+        <Text style={[txStyles.meta, { color: c.textMuted }]}>{wallet?.name ?? "—"} · {fmtDate(tx.date)}</Text>
       </View>
-      <Text style={[styles.upcomingAmount, { color: typeColor }]}>{fmtShort(item.amount)}</Text>
+      <Text style={[txStyles.amount, { color }]}>{sign}{fmtCompact(tx.amount)}</Text>
     </View>
   );
 }
+const txStyles = StyleSheet.create({
+  row: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 10, borderBottomWidth: 1 },
+  icon: { width: 34, height: 34, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  cat: { fontSize: 13, fontWeight: "600" as const },
+  meta: { fontSize: 11, marginTop: 2 },
+  amount: { fontSize: 13, fontWeight: "700" as const },
+});
 
-function getGreeting() {
-  const h = new Date().getHours();
-  if (h < 12) return "morning";
-  if (h < 17) return "afternoon";
-  return "evening";
-}
-
+// ── Main screen ───────────────────────────────────────────────────────────────
 export default function DashboardScreen() {
   const insets = useSafeAreaInsets();
   const { c, isDark } = useTheme();
   const styles = useMemo(() => makeStyles(c), [c]);
   const { user } = useAuth();
-  const { wallets, getTotalBalance, getMonthlyIncome, getMonthlyExpense, getHealthScore, getWeeklyData, getUpcomingPayments } = useData();
-  const [amountHidden, setAmountHidden] = useState(false);
+  const {
+    wallets, transactions,
+    getTotalBalance, getMonthlyIncome, getMonthlyExpense,
+    getLastMonthData, getYearToDate, getHealthScore,
+    getWeeklyData, getUpcomingPayments, getTopCategories,
+  } = useData();
+
+  const [balanceHidden, setBalanceHidden] = useState(false);
+  const topPad = Platform.OS === "web" ? 67 : insets.top;
+  const bottomPad = Platform.OS === "web" ? 34 : insets.bottom;
 
   const total = getTotalBalance();
   const income = getMonthlyIncome();
@@ -111,98 +196,214 @@ export default function DashboardScreen() {
   const health = getHealthScore();
   const weekly = getWeeklyData();
   const upcoming = getUpcomingPayments();
-  const topPad = Platform.OS === "web" ? 67 : insets.top;
+  const lastMonth = getLastMonthData();
+  const ytd = getYearToDate();
+  const topCats = getTopCategories(3);
 
-  const quickActions = [
-    { icon: "plus", label: "Transaction", route: "/(tabs)/transactions", color: c.primary },
-    { icon: "credit-card", label: "Wallet", route: "/(tabs)/wallets", color: c.transfer },
+  const recentTxs = useMemo(() =>
+    [...transactions].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 6),
+    [transactions]
+  );
+
+  const urgentCount = upcoming.filter((u) => u.daysLeft <= 7).length;
+
+  const heroGradient: [string, string, string] = isDark
+    ? ["#0D2A42", "#0A1A2B", "#070F1C"]
+    : ["#E8F8F5", "#EBF4FE", "#F5F7FF"];
+
+  const QUICK_ACTIONS = [
+    { icon: "plus-circle", label: "Income", route: "/(tabs)/transactions", color: c.income },
+    { icon: "minus-circle", label: "Expense", route: "/(tabs)/transactions", color: c.expense },
+    { icon: "repeat", label: "Transfer", route: "/(tabs)/wallets", color: c.transfer },
     { icon: "users", label: "Equb", route: "/(tabs)/equb", color: c.equb },
     { icon: "trending-down", label: "Loan", route: "/more/loans", color: c.loan },
-    { icon: "target", label: "Goal", route: "/more/goals", color: c.accent },
-    { icon: "repeat", label: "Recurring", route: "/more/recurring", color: c.income },
+    { icon: "bar-chart-2", label: "Report", route: "/more/reports", color: c.accent },
   ];
-
-  const heroGradient: [string, string] = isDark ? ["#0D2A3D", "#0A1A2B"] : ["#E0F4F1", "#D6EEF8"];
-  const heroBorderColor = isDark ? "#1E3A52" : c.border;
 
   return (
     <View style={[styles.root, { backgroundColor: c.background }]}>
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 100 + (Platform.OS === "web" ? 34 : insets.bottom) }}
+        contentContainerStyle={{ paddingBottom: 100 + bottomPad }}
       >
-        <View style={[styles.header, { paddingTop: topPad + 12 }]}>
-          <View>
-            <Text style={styles.greeting}>Good {getGreeting()},</Text>
-            <Text style={styles.userName}>{user?.name?.split(" ")[0] ?? "User"}</Text>
+        {/* ── Header ─────────────────────────────────────── */}
+        <View style={[styles.header, { paddingTop: topPad + 14 }]}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <View style={[styles.brandMark, { backgroundColor: c.primaryLight }]}>
+              <Text style={[styles.brandPlus, { color: c.primary }]}>+</Text>
+            </View>
+            <View>
+              <Text style={[styles.brandName, { color: c.text }]}>PlusZone</Text>
+              <Text style={[styles.branchLabel, { color: c.textMuted }]}>{user?.branch ?? "Main Branch"} · ERP</Text>
+            </View>
           </View>
-          <Pressable style={[styles.notifBtn, { backgroundColor: c.card }]}>
-            <Feather name="bell" size={20} color={c.textSecondary} />
-          </Pressable>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <View style={[styles.datePill, { backgroundColor: c.card, borderColor: c.border }]}>
+              <Text style={[styles.dateText, { color: c.textSecondary }]}>{getDateStr()}</Text>
+            </View>
+            <Pressable style={[styles.iconBtn, { backgroundColor: c.card, borderColor: c.border }]}>
+              <Feather name="bell" size={17} color={c.textSecondary} />
+              {urgentCount > 0 && <View style={[styles.notifDot, { backgroundColor: c.expense }]}><Text style={styles.notifCount}>{urgentCount}</Text></View>}
+            </Pressable>
+          </View>
         </View>
 
-        <LinearGradient colors={heroGradient} style={[styles.heroCard, { borderColor: heroBorderColor }]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
-          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }}>
+        {/* ── Greeting ───────────────────────────────────── */}
+        <View style={styles.greeting}>
+          <Text style={[styles.greetingText, { color: c.textSecondary }]}>
+            {getGreeting()}, <Text style={[styles.greetingName, { color: c.text }]}>{user?.name?.split(" ")[0] ?? "there"}</Text>
+          </Text>
+        </View>
+
+        {/* ── Hero Balance Card ───────────────────────────── */}
+        <LinearGradient colors={heroGradient} style={[styles.heroCard, { borderColor: isDark ? "#1E3A5288" : c.border }]}
+          start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
+          <View style={styles.heroTop}>
             <View>
-              <Text style={styles.heroLabel}>Total Balance</Text>
-              <Text style={styles.heroAmount}>{amountHidden ? "ETB •••••" : fmt(total)}</Text>
-              <View style={[styles.profitBadge, { backgroundColor: profit >= 0 ? c.incomeLight : c.expenseLight }]}>
-                <Feather name={profit >= 0 ? "trending-up" : "trending-down"} size={12} color={profit >= 0 ? c.income : c.expense} />
-                <Text style={[styles.profitText, { color: profit >= 0 ? c.income : c.expense }]}>
-                  {profit >= 0 ? "+" : ""}{fmtShort(Math.abs(profit))} this month
+              <Text style={[styles.heroLabel, { color: c.textSecondary }]}>Total Portfolio Value</Text>
+              <Text style={[styles.heroBalance, { color: c.text }]}>
+                {balanceHidden ? "ETB ••••••" : fmtFull(total)}
+              </Text>
+              <View style={[styles.ytdBadge, { backgroundColor: ytd.profit >= 0 ? c.incomeLight : c.expenseLight }]}>
+                <Feather name={ytd.profit >= 0 ? "trending-up" : "trending-down"} size={11} color={ytd.profit >= 0 ? c.income : c.expense} />
+                <Text style={[styles.ytdText, { color: ytd.profit >= 0 ? c.income : c.expense }]}>
+                  {fmtCompact(Math.abs(ytd.profit))} YTD profit
                 </Text>
               </View>
             </View>
-            <Pressable onPress={() => { setAmountHidden(!amountHidden); Haptics.selectionAsync(); }} style={styles.eyeToggle}>
-              <Feather name={amountHidden ? "eye-off" : "eye"} size={20} color={c.textSecondary} />
+            <Pressable style={[styles.eyeBtn, { backgroundColor: c.card + "AA" }]}
+              onPress={() => { setBalanceHidden(!balanceHidden); Haptics.selectionAsync(); }}>
+              <Feather name={balanceHidden ? "eye-off" : "eye"} size={18} color={c.textSecondary} />
             </Pressable>
           </View>
-          <View style={[styles.heroStats, { borderTopColor: c.border + "44" }]}>
-            <View style={styles.heroStat}>
-              <View style={[styles.heroStatDot, { backgroundColor: c.incomeLight }]}>
-                <Feather name="arrow-down-left" size={12} color={c.income} />
+
+          {/* P&L Strip */}
+          <View style={[styles.plStrip, { borderTopColor: isDark ? "#FFFFFF12" : c.border }]}>
+            <View style={styles.plItem}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                <View style={[styles.plDot, { backgroundColor: c.income }]} />
+                <Text style={[styles.plLabel, { color: c.textSecondary }]}>Revenue</Text>
               </View>
-              <View>
-                <Text style={styles.heroStatLabel}>Income</Text>
-                <Text style={[styles.heroStatValue, { color: c.income }]}>{amountHidden ? "•••••" : fmtShort(income)}</Text>
-              </View>
+              <Text style={[styles.plValue, { color: c.income }]}>
+                {balanceHidden ? "••••" : fmtCompact(income)}
+              </Text>
             </View>
-            <View style={[styles.heroDivider, { backgroundColor: c.border + "44" }]} />
-            <View style={styles.heroStat}>
-              <View style={[styles.heroStatDot, { backgroundColor: c.expenseLight }]}>
-                <Feather name="arrow-up-right" size={12} color={c.expense} />
+            <View style={[styles.plDivider, { backgroundColor: isDark ? "#FFFFFF12" : c.border }]} />
+            <View style={styles.plItem}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                <View style={[styles.plDot, { backgroundColor: c.expense }]} />
+                <Text style={[styles.plLabel, { color: c.textSecondary }]}>Expenses</Text>
               </View>
-              <View>
-                <Text style={styles.heroStatLabel}>Expense</Text>
-                <Text style={[styles.heroStatValue, { color: c.expense }]}>{amountHidden ? "•••••" : fmtShort(expense)}</Text>
+              <Text style={[styles.plValue, { color: c.expense }]}>
+                {balanceHidden ? "••••" : fmtCompact(expense)}
+              </Text>
+            </View>
+            <View style={[styles.plDivider, { backgroundColor: isDark ? "#FFFFFF12" : c.border }]} />
+            <View style={styles.plItem}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                <View style={[styles.plDot, { backgroundColor: c.primary }]} />
+                <Text style={[styles.plLabel, { color: c.textSecondary }]}>Net Profit</Text>
               </View>
+              <Text style={[styles.plValue, { color: profit >= 0 ? c.primary : c.expense }]}>
+                {balanceHidden ? "••••" : (profit >= 0 ? "+" : "") + fmtCompact(profit)}
+              </Text>
             </View>
           </View>
         </LinearGradient>
 
+        {/* ── KPI Grid ───────────────────────────────────────────── */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Quick Actions</Text>
-          <View style={styles.quickGrid}>
-            {quickActions.map((a) => (
-              <Pressable
-                key={a.label}
-                style={({ pressed }) => [styles.quickBtn, pressed && { opacity: 0.7, transform: [{ scale: 0.95 }] }]}
-                onPress={() => { Haptics.selectionAsync(); router.push(a.route as never); }}
-              >
-                <View style={[styles.quickIcon, { backgroundColor: a.color + "22" }]}>
-                  <Feather name={a.icon as "plus"} size={18} color={a.color} />
+          <View style={styles.kpiGrid}>
+            <KPICard label="MTD Revenue" value={income} prev={lastMonth.income} icon="arrow-down-left" color={c.income} light={c.incomeLight} />
+            <KPICard label="MTD Expenses" value={expense} prev={lastMonth.expense} icon="arrow-up-right" color={c.expense} light={c.expenseLight} />
+          </View>
+          <View style={[styles.kpiGrid, { marginTop: 10 }]}>
+            <KPICard label="Net Profit" value={profit} prev={lastMonth.income - lastMonth.expense} icon="trending-up" color={profit >= 0 ? c.primary : c.expense} light={profit >= 0 ? c.primaryLight : c.expenseLight} />
+            <View style={[kpiStyles.card, { flex: 1, backgroundColor: c.card, borderColor: c.border }]}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }}>
+                <View style={[kpiStyles.iconBox, { backgroundColor: health >= 70 ? c.incomeLight : health >= 40 ? c.accentLight : c.expenseLight }]}>
+                  <Feather name="activity" size={14} color={health >= 70 ? c.income : health >= 40 ? c.accent : c.expense} />
                 </View>
-                <Text style={styles.quickLabel}>{a.label}</Text>
-              </Pressable>
-            ))}
+                <View style={[kpiStyles.trendBadge, { backgroundColor: health >= 70 ? "#22C55E18" : "#F5A62318" }]}>
+                  <Text style={[kpiStyles.trendText, { color: health >= 70 ? c.income : c.accent }]}>
+                    {health >= 70 ? "Healthy" : health >= 40 ? "Fair" : "At Risk"}
+                  </Text>
+                </View>
+              </View>
+              <Text style={[kpiStyles.value, { color: health >= 70 ? c.income : health >= 40 ? c.accent : c.expense }]}>{health}<Text style={{ fontSize: 12 }}>/100</Text></Text>
+              <Text style={[kpiStyles.label, { color: c.textMuted }]}>Business Health</Text>
+            </View>
           </View>
         </View>
 
+        {/* ── Cash Flow + Top Spend ──────────────────────────── */}
+        <View style={[styles.section, { flexDirection: "row", gap: 10 }]}>
+          <View style={[styles.card, { flex: 1.6 }]}>
+            <View style={styles.cardHeader}>
+              <Text style={[styles.cardTitle, { color: c.text }]}>Cash Flow</Text>
+              <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+                  <View style={{ width: 7, height: 7, borderRadius: 2, backgroundColor: c.income }} />
+                  <Text style={{ fontSize: 9, color: c.textMuted }}>In</Text>
+                </View>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+                  <View style={{ width: 7, height: 7, borderRadius: 2, backgroundColor: c.expense }} />
+                  <Text style={{ fontSize: 9, color: c.textMuted }}>Out</Text>
+                </View>
+              </View>
+            </View>
+            <Text style={[styles.cardSub, { color: c.textMuted }]}>Last 7 days</Text>
+            <CashFlowChart income={weekly.income} expense={weekly.expense} labels={weekly.labels} />
+          </View>
+          <View style={[styles.card, { flex: 1 }]}>
+            <Text style={[styles.cardTitle, { color: c.text }]}>Top Spend</Text>
+            <Text style={[styles.cardSub, { color: c.textMuted }]}>This month</Text>
+            <View style={{ gap: 8, marginTop: 8 }}>
+              {topCats.length === 0 ? (
+                <Text style={[styles.cardSub, { color: c.textMuted, marginTop: 8 }]}>No data</Text>
+              ) : topCats.map((cat) => (
+                <View key={cat.category}>
+                  <View style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 3 }}>
+                    <Text style={{ fontSize: 10, color: c.textSecondary, flex: 1 }} numberOfLines={1}>{cat.category}</Text>
+                    <Text style={{ fontSize: 10, color: c.textMuted }}>{cat.percent}%</Text>
+                  </View>
+                  <View style={{ height: 4, backgroundColor: c.cardElevated, borderRadius: 2 }}>
+                    <View style={{ height: 4, width: `${cat.percent}%` as `${number}%`, backgroundColor: c.expense, borderRadius: 2, opacity: 0.7 }} />
+                  </View>
+                </View>
+              ))}
+            </View>
+          </View>
+        </View>
+
+        {/* ── Upcoming Obligations ───────────────────────────────── */}
+        {upcoming.length > 0 && (
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <Text style={[styles.sectionTitle, { color: c.text }]}>Upcoming Obligations</Text>
+                {urgentCount > 0 && (
+                  <View style={[styles.urgentBadge, { backgroundColor: c.expenseLight }]}>
+                    <Text style={[styles.urgentText, { color: c.expense }]}>{urgentCount} urgent</Text>
+                  </View>
+                )}
+              </View>
+              <Pressable onPress={() => router.push("/more/recurring")}>
+                <Text style={[styles.seeAll, { color: c.primary }]}>See all</Text>
+              </Pressable>
+            </View>
+            <View style={[styles.card]}>
+              {upcoming.slice(0, 5).map((item) => <ObligationRow key={item.id} item={item} />)}
+            </View>
+          </View>
+        )}
+
+        {/* ── Wallet Breakdown ────────────────────────────── */}
         <View style={styles.section}>
-          <View style={styles.sectionRow}>
-            <Text style={styles.sectionTitle}>Wallets</Text>
+          <View style={styles.sectionHeader}>
+            <Text style={[styles.sectionTitle, { color: c.text }]}>Wallets</Text>
             <Pressable onPress={() => router.push("/(tabs)/wallets")}>
-              <Text style={[styles.seeAll, { color: c.primary }]}>See all</Text>
+              <Text style={[styles.seeAll, { color: c.primary }]}>Manage</Text>
             </Pressable>
           </View>
           <FlatList
@@ -210,45 +411,47 @@ export default function DashboardScreen() {
             horizontal
             showsHorizontalScrollIndicator={false}
             keyExtractor={(w) => w.id}
-            renderItem={({ item }) => <WalletCarouselItem wallet={item} hidden={amountHidden} />}
-            contentContainerStyle={{ paddingHorizontal: 16, gap: 12 }}
-            style={{ marginHorizontal: -16 }}
+            renderItem={({ item }) => <WalletPill wallet={item} />}
+            contentContainerStyle={{ gap: 10 }}
+            scrollEnabled
           />
         </View>
 
-        <View style={[styles.section, { flexDirection: "row", gap: 12 }]}>
-          <View style={[styles.card, { flex: 1.1 }]}>
-            <Text style={styles.cardTitle}>Business Health</Text>
-            <HealthCircle score={health} />
-          </View>
-          <View style={[styles.card, { flex: 1.9 }]}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 8 }}>
-              <Text style={styles.cardTitle}>7-Day Activity</Text>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
-                  <View style={{ width: 8, height: 8, borderRadius: 2, backgroundColor: c.income }} />
-                  <Text style={{ fontSize: 9, color: c.textMuted }}>In</Text>
+        {/* ── Quick Actions ───────────────────────────────── */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: c.text }]}>Quick Actions</Text>
+          <View style={styles.quickGrid}>
+            {QUICK_ACTIONS.map((a) => (
+              <Pressable key={a.label}
+                style={({ pressed }) => [styles.quickItem, pressed && { opacity: 0.7, transform: [{ scale: 0.94 }] }]}
+                onPress={() => { Haptics.selectionAsync(); router.push(a.route as never); }}>
+                <View style={[styles.quickIcon, { backgroundColor: a.color + "22" }]}>
+                  <Feather name={a.icon as "plus-circle"} size={18} color={a.color} />
                 </View>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
-                  <View style={{ width: 8, height: 8, borderRadius: 2, backgroundColor: c.expense }} />
-                  <Text style={{ fontSize: 9, color: c.textMuted }}>Out</Text>
-                </View>
-              </View>
-            </View>
-            <BarChart income={weekly.income} expense={weekly.expense} labels={weekly.labels} />
+                <Text style={[styles.quickLabel, { color: c.textSecondary }]}>{a.label}</Text>
+              </Pressable>
+            ))}
           </View>
         </View>
 
-        {upcoming.length > 0 && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Upcoming Payments</Text>
-            <View style={styles.card}>
-              {upcoming.slice(0, 4).map((item) => (
-                <UpcomingItem key={item.id} item={item} />
-              ))}
-            </View>
+        {/* ── Recent Transactions ─────────────────────────── */}
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <Text style={[styles.sectionTitle, { color: c.text }]}>Recent Transactions</Text>
+            <Pressable onPress={() => router.push("/(tabs)/transactions")}>
+              <Text style={[styles.seeAll, { color: c.primary }]}>See all</Text>
+            </Pressable>
           </View>
-        )}
+          <View style={styles.card}>
+            {recentTxs.map((tx) => <RecentTxRow key={tx.id} tx={tx} />)}
+            {recentTxs.length === 0 && (
+              <View style={{ alignItems: "center", padding: 20 }}>
+                <Feather name="inbox" size={28} color={c.textMuted} />
+                <Text style={[styles.cardSub, { color: c.textMuted, marginTop: 8 }]}>No transactions yet</Text>
+              </View>
+            )}
+          </View>
+        </View>
       </ScrollView>
     </View>
   );
@@ -257,40 +460,46 @@ export default function DashboardScreen() {
 function makeStyles(c: ThemeColors) {
   return StyleSheet.create({
     root: { flex: 1 },
-    header: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", paddingHorizontal: 20, paddingBottom: 16 },
-    greeting: { fontSize: 13, color: c.textSecondary },
-    userName: { fontSize: 22, fontWeight: "700" as const, color: c.text, marginTop: 2 },
-    notifBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
-    heroCard: { marginHorizontal: 16, borderRadius: 20, padding: 20, marginBottom: 8, borderWidth: 1 },
-    heroLabel: { fontSize: 13, color: c.textSecondary, marginBottom: 4 },
-    heroAmount: { fontSize: 30, fontWeight: "800" as const, color: c.text, letterSpacing: -0.5, marginBottom: 10 },
-    profitBadge: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20, alignSelf: "flex-start" as const },
-    profitText: { fontSize: 12, fontWeight: "600" as const },
-    eyeToggle: { padding: 8 },
-    heroStats: { flexDirection: "row", marginTop: 20, paddingTop: 16, borderTopWidth: 1 },
-    heroStat: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10 },
-    heroStatDot: { width: 28, height: 28, borderRadius: 8, alignItems: "center", justifyContent: "center" },
-    heroStatLabel: { fontSize: 11, color: c.textMuted },
-    heroStatValue: { fontSize: 14, fontWeight: "700" as const, marginTop: 1 },
-    heroDivider: { width: 1, marginHorizontal: 12 },
-    section: { paddingHorizontal: 16, marginTop: 20 },
-    sectionRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12 },
-    sectionTitle: { fontSize: 16, fontWeight: "700" as const, color: c.text, marginBottom: 12 },
-    seeAll: { fontSize: 13 },
+    header: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", paddingHorizontal: 16, paddingBottom: 10 },
+    brandMark: { width: 36, height: 36, borderRadius: 11, alignItems: "center", justifyContent: "center" },
+    brandPlus: { fontSize: 22, fontWeight: "900" as const, lineHeight: 26 },
+    brandName: { fontSize: 16, fontWeight: "800" as const, letterSpacing: -0.3 },
+    branchLabel: { fontSize: 11, marginTop: 1 },
+    datePill: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, borderWidth: 1 },
+    dateText: { fontSize: 11, fontWeight: "500" as const },
+    iconBtn: { width: 34, height: 34, borderRadius: 10, alignItems: "center", justifyContent: "center", borderWidth: 1 },
+    notifDot: { position: "absolute", top: -3, right: -3, width: 16, height: 16, borderRadius: 8, alignItems: "center", justifyContent: "center" },
+    notifCount: { fontSize: 9, fontWeight: "800" as const, color: "#fff" },
+    greeting: { paddingHorizontal: 16, paddingBottom: 16 },
+    greetingText: { fontSize: 14 },
+    greetingName: { fontSize: 16, fontWeight: "700" as const },
+    heroCard: { marginHorizontal: 16, borderRadius: 20, padding: 20, borderWidth: 1, marginBottom: 4 },
+    heroTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 18 },
+    heroLabel: { fontSize: 12, letterSpacing: 0.3, marginBottom: 6 },
+    heroBalance: { fontSize: 32, fontWeight: "800" as const, letterSpacing: -0.5, marginBottom: 10 },
+    ytdBadge: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20, alignSelf: "flex-start" as const },
+    ytdText: { fontSize: 11, fontWeight: "600" as const },
+    eyeBtn: { width: 36, height: 36, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+    plStrip: { flexDirection: "row", paddingTop: 16, borderTopWidth: 1 },
+    plItem: { flex: 1, gap: 6 },
+    plDot: { width: 6, height: 6, borderRadius: 3 },
+    plLabel: { fontSize: 11 },
+    plValue: { fontSize: 13, fontWeight: "700" as const },
+    plDivider: { width: 1, marginHorizontal: 10 },
+    section: { paddingHorizontal: 16, marginTop: 18 },
+    sectionHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12 },
+    sectionTitle: { fontSize: 15, fontWeight: "700" as const },
+    seeAll: { fontSize: 13, fontWeight: "500" as const },
+    urgentBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10 },
+    urgentText: { fontSize: 11, fontWeight: "600" as const },
+    kpiGrid: { flexDirection: "row", gap: 10 },
+    card: { backgroundColor: c.card, borderRadius: 16, padding: 14, borderWidth: 1, borderColor: c.border },
+    cardHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+    cardTitle: { fontSize: 13, fontWeight: "700" as const },
+    cardSub: { fontSize: 11, marginTop: 2, marginBottom: 8 },
     quickGrid: { flexDirection: "row", flexWrap: "wrap" as const, gap: 10 },
-    quickBtn: { alignItems: "center", width: "29%" as const },
+    quickItem: { width: "30%" as const, alignItems: "center" },
     quickIcon: { width: 50, height: 50, borderRadius: 16, alignItems: "center", justifyContent: "center", marginBottom: 6 },
-    quickLabel: { fontSize: 11, color: c.textSecondary, textAlign: "center" as const },
-    card: { backgroundColor: c.card, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: c.border },
-    cardTitle: { fontSize: 13, fontWeight: "600" as const, color: c.textSecondary, marginBottom: 12 },
-    walletCard: { backgroundColor: c.card, borderRadius: 16, padding: 14, width: 130, borderWidth: 1, borderColor: c.border },
-    walletIcon: { width: 36, height: 36, borderRadius: 10, alignItems: "center", justifyContent: "center", marginBottom: 10 },
-    walletName: { fontSize: 12, color: c.textSecondary, marginBottom: 4 },
-    walletBalance: { fontSize: 14, fontWeight: "700" as const },
-    upcomingItem: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: c.border + "66" },
-    upcomingIcon: { width: 36, height: 36, borderRadius: 10, alignItems: "center", justifyContent: "center" },
-    upcomingName: { fontSize: 14, fontWeight: "600" as const, color: c.text },
-    upcomingDue: { fontSize: 12, color: c.textMuted, marginTop: 2 },
-    upcomingAmount: { fontSize: 14, fontWeight: "700" as const },
+    quickLabel: { fontSize: 11, textAlign: "center" as const },
   });
 }
