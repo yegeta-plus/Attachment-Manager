@@ -96,6 +96,27 @@ export interface CalendarEvent {
   color?: string;
 }
 
+export interface DistributionPartnerShare {
+  partnerId: string;
+  partnerName: string;
+  share: number;
+}
+
+export interface DistributionSnapshot {
+  id: string;
+  periodLabel: string;
+  periodStart: string;
+  periodEnd: string;
+  totalDistributable: number;
+  totalIncome: number;
+  totalExpense: number;
+  partnerCount: number;
+  perPartnerShare: number;
+  partnerShares: DistributionPartnerShare[];
+  computedAt: string;
+  note?: string;
+}
+
 export const DEFAULT_CATEGORIES = [
   "Product Sales", "Service Revenue", "Consulting", "Salaries",
   "Rent", "Procurement", "IT & Internet", "Utilities", "Transport",
@@ -140,9 +161,11 @@ interface DataContextType {
   collectReceivable: (id: string, amount: number, walletId: string, note?: string, userName?: string) => boolean;
   writeOffReceivable: (id: string) => void;
   deleteReceivable: (id: string) => void;
+  distributions: DistributionSnapshot[];
   addCalendarEvent: (e: Omit<CalendarEvent, "id">) => void;
   updateCalendarEvent: (id: string, updates: Partial<Omit<CalendarEvent, "id">>) => void;
   deleteCalendarEvent: (id: string) => void;
+  runDistribution: (params: { periodLabel: string; periodStart: string; periodEnd: string; partners: DistributionPartnerShare[]; note?: string }) => DistributionSnapshot;
   getTotalBalance: () => number;
   getMonthlyIncome: () => number;
   getMonthlyExpense: () => number;
@@ -171,6 +194,7 @@ const KEYS = {
   categories: "@pluszone/categories",
   receivables: "@pluszone/receivables",
   calendarEvents: "@pluszone/calendar_events",
+  distributions: "@pluszone/distributions",
   seeded: "@pluszone/seeded_v6",
 };
 
@@ -188,6 +212,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [categories, setCategories] = useState<string[]>(DEFAULT_CATEGORIES);
   const [receivables, setReceivables] = useState<Receivable[]>([]);
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
+  const [distributions, setDistributions] = useState<DistributionSnapshot[]>([]);
 
   useEffect(() => {
     const load = async () => {
@@ -205,13 +230,15 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           AsyncStorage.setItem(KEYS.categories, JSON.stringify(DEFAULT_CATEGORIES)),
           AsyncStorage.setItem(KEYS.receivables, JSON.stringify([])),
           AsyncStorage.setItem(KEYS.calendarEvents, JSON.stringify([])),
+          AsyncStorage.setItem(KEYS.distributions, JSON.stringify([])),
           AsyncStorage.setItem(KEYS.seeded, "1"),
         ]);
         setWallets([]); setTransactions([]); setEqubs([]); setLoans([]);
         setRecurringPayments([]); setGoals([]); setAssets([]); setActivityLogs([]);
         setCategories(DEFAULT_CATEGORIES); setReceivables([]); setCalendarEvents([]);
+        setDistributions([]);
       } else {
-        const [w, t, e, l, r, g, a, logs, cats, rec, cal] = await Promise.all([
+        const [w, t, e, l, r, g, a, logs, cats, rec, cal, dist] = await Promise.all([
           AsyncStorage.getItem(KEYS.wallets), AsyncStorage.getItem(KEYS.transactions),
           AsyncStorage.getItem(KEYS.equbs), AsyncStorage.getItem(KEYS.loans),
           AsyncStorage.getItem(KEYS.recurring), AsyncStorage.getItem(KEYS.goals),
@@ -219,6 +246,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           AsyncStorage.getItem(KEYS.categories),
           AsyncStorage.getItem(KEYS.receivables),
           AsyncStorage.getItem(KEYS.calendarEvents),
+          AsyncStorage.getItem(KEYS.distributions),
         ]);
         if (w) setWallets(JSON.parse(w));
         if (t) setTransactions(JSON.parse(t));
@@ -231,6 +259,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         if (cats) setCategories(JSON.parse(cats));
         if (rec) setReceivables(JSON.parse(rec));
         if (cal) setCalendarEvents(JSON.parse(cal));
+        if (dist) setDistributions(JSON.parse(dist));
       }
     };
     load();
@@ -462,6 +491,26 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     addLog({ actor: "User", actorRole: "Admin", action: "deleted", entityType: "Calendar Event", entityName: "Event", description: `Calendar event deleted`, timestamp: today(), branch: "Main Branch" });
   }, [persist, addLog]);
 
+  const runDistribution = useCallback((params: { periodLabel: string; periodStart: string; periodEnd: string; partners: DistributionPartnerShare[]; note?: string }): DistributionSnapshot => {
+    const { periodLabel, periodStart, periodEnd, partners, note } = params;
+    const start = new Date(periodStart);
+    const end = new Date(periodEnd);
+    const periodTxs = transactions.filter((t) => {
+      const d = new Date(t.date);
+      return d >= start && d <= end;
+    });
+    const totalIncome = periodTxs.filter((t) => t.type === "income").reduce((s, t) => s + t.amount, 0);
+    const totalExpense = periodTxs.filter((t) => t.type === "expense" || t.type === "recurring").reduce((s, t) => s + t.amount, 0);
+    const totalDistributable = Math.max(0, totalIncome - totalExpense);
+    const partnerCount = partners.length || 1;
+    const perPartnerShare = Math.floor((totalDistributable / partnerCount) * 100) / 100;
+    const partnerShares = partners.map((p) => ({ ...p, share: perPartnerShare }));
+    const snapshot: DistributionSnapshot = { id: genId(), periodLabel, periodStart, periodEnd, totalDistributable, totalIncome, totalExpense, partnerCount, perPartnerShare, partnerShares, computedAt: today(), note };
+    setDistributions((prev) => { const next = [snapshot, ...prev]; persist(KEYS.distributions, next); return next; });
+    addLog({ actor: "User", actorRole: "Admin", action: "created", entityType: "Distribution", entityName: periodLabel, description: `Distribution computed: ETB ${totalDistributable.toLocaleString()} across ${partnerCount} partners`, timestamp: today(), branch: "Main Branch" });
+    return snapshot;
+  }, [transactions, persist, addLog]);
+
   const getEqubEndDate = useCallback((equb: Equb): string => {
     return computeEqubEndDate(equb.startDate, equb.members, equb.interval);
   }, []);
@@ -589,6 +638,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       addAsset, updateAsset, deleteAsset,
       addCategory, updateCategory, deleteCategory,
       addReceivable, collectReceivable, writeOffReceivable, deleteReceivable,
+      distributions, runDistribution,
       addCalendarEvent, updateCalendarEvent, deleteCalendarEvent,
       getTotalBalance, getMonthlyIncome, getMonthlyExpense,
       getLastMonthData, getYearToDate,
