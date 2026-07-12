@@ -1,0 +1,451 @@
+# PlusZone Finance ERP — Master Build Specification v9
+### Full AI-Builder Prompt (Replit Agent / Claude / Cursor / Lovable-compatible)
+**Type:** Descriptive functional & integration specification — no code included by design. Every section describes *what must exist, why it exists, and exactly how it connects to every other part of the system.* The build agent is expected to write the implementation; this document is the contract that implementation must satisfy.
+
+**v9 changes from v8:** adds a computed Equb ending date (derived, not manually entered), and introduces a new Calendar & Upcoming Events module (recurring bills, loan due dates, equb dates, freeform events, and optional outward-sync Google Calendar integration). This is the complete, self-contained build prompt (Sections 0–17), ready to paste into Replit Agent or any AI build tool.
+
+---
+
+## 0. HOW TO USE THIS DOCUMENT
+
+This is a systems specification, not a tutorial. Read it top to bottom before writing a single line of schema. Sections are ordered so that each later section assumes everything before it. When two sections appear to conflict, the more specific one (module-level) wins over the general one (principles), except for the Banking-Grade Non-Negotiables in Section 1, which override everything, always, with no exceptions.
+
+The build must proceed in the exact numbered order given in Section 16 (Build Order), stopping at each checkpoint for human confirmation before continuing.
+
+---
+
+## 1. BANKING-GRADE NON-NEGOTIABLES
+
+These nine rules are the constitution of this system. Every module description later in this document is a specific application of these rules — if a later section ever seems to permit an exception, treat that as an error in the later section, not a license to violate the rule.
+
+1. **Money precision** — all monetary values are stored as fixed-point decimals (2 decimal places), never binary floating point. Rounding happens only at display time.
+2. **Atomicity** — any action that touches a balance (posting, transferring, splitting, loan payment, asset purchase/sale) is one indivisible server-side operation. Partial completion is not a possible state.
+3. **No client-side balance writes** — balances are only ever changed by server-side logic that also writes the audit trail. The client never has write access to a balance field, full stop.
+4. **Immutable audit trail** — every money-touching action leaves a permanent, tamper-proof record, written by the same server-side operation that performed the action, never by a separate client call afterward.
+5. **Least privilege, enforced at the data layer** — permissions are enforced where the data lives, not just in what menus the UI shows. A restricted user hitting a forbidden action directly must be refused by the database itself.
+6. **Soft delete for anything that touched money** — reversing a posted entry is a new, linked, opposite record plus a status flag, never a row erased from history.
+7. **Idempotency** — the same submission, resubmitted by accident (double-tap, retry after timeout), must be recognized and rejected, not double-posted.
+8. **Reconciliation by design** — a balance is always a computed sum of its history, never a number sitting in a field that could quietly drift from the truth.
+9. **No secrets in the client** — any credential (database service keys, third-party API keys, OAuth client secrets) lives only in server-side configuration, never in a bundle shipped to a browser.
+
+---
+
+## 2. SYSTEM PURPOSE & USERS
+
+PlusZone Finance ERP is a real-time, multi-user financial operating system for a small partner-owned business. It replaces spreadsheets with a single source of truth for:
+
+- Day-to-day cash movement across multiple wallets/accounts
+- Shared informal savings circles (Equbs)
+- Business-owned physical assets and their depreciation
+- Money lent to or borrowed from third parties
+- Budgeting, recurring entries, and forward-looking cash planning
+- A shared calendar of upcoming financial events and obligations
+- Full historical accountability (who did what, when, and what it changed)
+
+**User roles:**
+- **SuperAdmin** — exactly one. Full visibility, user management, audit log access, danger-zone data operations. Cannot be demoted, deactivated, or deleted by anyone including themselves through the UI.
+- **Partner** — day-to-day operational access: post transactions, manage equbs, assets, loans, calendar events, view reports. No access to audit log or user management, and no ability to alter other partners' historical entries beyond what an approval-free small-team app should allow (open transparency, not open destructibility — deletions are reversals, not erasures).
+
+The system assumes three-way equal ownership economics (contributions, obligations, and dividend timing split equally), but the software itself does not hardcode "three partners" anywhere — it should support any number of Partner accounts, with equal-split logic living in the reporting layer, not the schema.
+
+---
+
+## 3. CALENDAR SYSTEM — DUAL ETHIOPIAN/GREGORIAN SUPPORT
+
+This is a foundational, cross-cutting requirement, not a cosmetic UI setting — it affects how every date-bearing record in the system is stored, displayed, and reasoned about, so it is placed early in this document deliberately. (This section governs date *representation* system-wide; the standalone Calendar & Upcoming Events *module*, which aggregates and displays scheduled items, is defined in Section 7a.)
+
+- **Storage rule:** every date in the database is stored internally as a standard Gregorian date. This is non-negotiable, because all date arithmetic (recurring-template advancement, depreciation year-fractions, loan due-date comparisons, equb round scheduling, equb ending-date computation) is far less error-prone in a single canonical calendar.
+- **Display rule:** the UI renders dates in the Ethiopian calendar by default everywhere a human reads or picks a date (Quick Entry, Equb round due dates and ending date, Loan due dates, Calendar module, Reports, Dashboard), with the option to toggle to Gregorian display per user preference. The conversion between the two calendars happens only at the presentation layer — never baked into a stored value.
+- **Date pickers** throughout the app must be Ethiopian-calendar-native (13 months, Pagume as a short 5/6-day 13th month, Ethiopian New Year on Meskerem 1), not a Gregorian picker with a label slapped on it.
+- **Month-based logic** (budgets keyed by month, "monthly" recurring frequency, month-over-month reports) must be explicit about which calendar's month boundaries it uses. Default: Ethiopian month boundaries for anything a Partner directly reads as "this month," since that is the business's actual operating rhythm; Gregorian equivalents remain available as a report toggle for anything that needs to reconcile with external, Gregorian-dated obligations (e.g. a bank statement or a Google Calendar event, which is inherently Gregorian).
+- **Cross-calendar edge cases** the build must handle explicitly: Pagume's short month when computing "same day next month" for monthly recurring entries and monthly/yearly Calendar Events; the Ethiopian leap-year offset (Pagume 6 in the year before a Gregorian leap year) when converting; and the roughly 7-8 year offset between the two calendars so no date ever displays with the wrong Ethiopian year.
+- **Statements and exports** (Section 13) show both calendar dates side by side where the document is likely to leave the business (e.g. shared with a bank), and Ethiopian-only where it's for internal partner use.
+
+---
+
+## 4. HOW THE MODULES FIT TOGETHER (THE INTEGRATION MAP)
+
+This is the most important section to internalize before building anything. Every module is either a **source of truth**, a **derived view**, or a **connector** between the two. Nothing in this system is allowed to hold a number that duplicates another module's authority over that number.
+
+**The one ledger, many doors principle:** There is exactly one place balances come from — the transaction and transfer history. Every other module (Assets, Loans, Equbs, Budgets, Recurring, Split Payments) is a *door into* that one ledger, not a parallel ledger of its own.
+
+- **Wallets** are the destination of truth for balances, but hold no truth themselves — a wallet's balance is always recomputed from its opening balance plus the sum of everything ever posted to it.
+- **Transactions** are the atomic unit of financial history. Every other module that "moves money" does so by causing a transaction (or transfer) to be created — never by updating a wallet directly.
+- **Split Payments** are not a separate kind of money movement — they are a *coordinator* that creates multiple ordinary transaction legs in one breath, all sharing a parent reference, so that reports can treat them as one event while wallets see them as multiple ordinary postings.
+- **Assets** are not wallets and hold no cash — but *buying* or *selling* one is real cash moving in or out of a wallet, so asset purchase/sale must create a linked transaction. The asset record and the transaction record are two views of one event, connected by a shared reference — never two independently-editable facts that could drift apart.
+- **Loans** work the same way — the loan record tracks the counterparty relationship and running balance, but every disbursement or repayment is *also* a wallet-affecting transaction, linked by a shared reference so the two can never disagree.
+- **Equbs** track a savings-circle schedule (rounds, due dates, contribution amounts, and a computed ending date — see Section 5) but each round's actual payment or win is a real transaction with the round flagged accordingly — the Equb module is a scheduling and status layer sitting on top of ordinary transactions, not an alternate payment mechanism.
+- **Recurring Templates** are a *forecast and reminder* layer — they know what *should* happen and when, but the moment a recurring entry is actually posted (by the user tapping "Post" when reminded, or by a scheduled job), it becomes an ordinary transaction like any other, indistinguishable in the ledger from a manually entered one.
+- **Budgets** are a *comparison* layer only — planned amount per category per month, compared at report time against the real sum of transactions in that category and month. Budgets never touch a wallet and never appear in the transaction ledger.
+- **Categories** are a shared taxonomy layer sitting underneath Transactions and Budgets (see Section 12 for lifecycle rules governing what happens to history when a category changes).
+- **Receivables** (new — Section 22) track what a customer owes the business for a sale or service already delivered, but — like Budgets — never touch a wallet on their own. A Receivable is a promise, not cash. The moment a customer actually pays, that's an ordinary Transaction, dated to the day the cash was received — never backdated to when the sale happened. This is the cash-basis principle underneath the whole system: **a transaction's date is always the date money moved, never the date an obligation was created.** Recording that a customer owes money creates no ledger entry at all; only the real collection does.
+- **Calendar & Upcoming Events** (new — Section 7a) is a *read-and-aggregate* layer, plus a small freeform-event store of its own. It reads due dates live from Recurring Templates, Loans, and Equbs rather than duplicating them, and separately owns lightweight, non-financial Calendar Events (e.g. "renew business license"). It never touches a wallet and is not a source of truth for anything money-related.
+- **Notifications** are a *read layer* that watches the state of Loans, Assets, Equbs, Recurring Templates, and now Calendar Events, and generates human-facing alerts (overdue loan, depreciated asset, equb round due, equb approaching its ending date, recurring entry pending, upcoming calendar event) — notifications never write to financial data, only observe it.
+- **Audit Log** is the one module that watches *everything*. Every module above, when it performs a money-affecting or record-affecting action, writes one audit entry as part of the same atomic operation. The Audit Log has no module that writes back to it after the fact, and no module (not even SuperAdmin tooling) that edits or deletes from it.
+- **AI Finance Assistant** is a read-only consumer of a summarized snapshot of the above (never raw exports of everything, and never with write access) — it answers questions about the business's financial state; it never creates, edits, or deletes financial records itself.
+- **Reports & Exports** are pure derived views — every number on every report tab, and every value on every exported statement, must be traceable back to a specific set of transactions, transfers, loan payments, or asset events. If a report shows a number that cannot be recomputed from the underlying ledger, that is treated as a defect, not a feature.
+- **Backups** (Section 14) sit outside the application's runtime logic entirely — they are a protective layer around the whole ledger, not a module the app or its users interact with day to day.
+
+**Why this matters:** because everything ultimately funnels through transactions and transfers, a single, consistent set of atomic server-side operations can guarantee correctness for the entire system. The modules above are *interfaces* onto that one ledger, each shaped for a different real-world use case (buying a car, lending a friend money, running a savings circle, tracking when the electric bill is due) — but underneath, they all speak the same language of dated, categorized, wallet-linked, audited entries.
+
+---
+
+## 5. ENTITY RELATIONSHIP OVERVIEW (DESCRIPTIVE, NOT SCHEMA)
+
+Rather than repeating field-level schema here, this section describes *relationships and responsibilities* — what each entity owns, and what it must never own.
+
+| Entity | Owns | Never owns | Connects to |
+|---|---|---|---|
+| Profiles | Identity, role, status | Any balance | Everything, as the actor on every record |
+| Wallets | Opening balance, running totals-in/out (both server-written only) | A stored "current balance" | Transactions, Transfers, Assets (funding), Loans (funding) |
+| Transactions | One dated, categorized money movement | Ability to self-edit amount/wallet after creation | Wallets, Equbs, Assets, Loans, Split Payments, Categories |
+| Transfers | Movement between two wallets, no category | Category, no P&L impact | Wallets only |
+| Split Payments | Grouping reference for multiple transaction legs of one logical event | Any balance math of its own | Transactions (one-to-many) |
+| Equbs / Equb Rounds | Savings-circle schedule, status, and **computed ending date** (derived from round schedule, frozen on completion/termination — see 6.8) | The actual cash movement | Transactions (each round's payment/win is a transaction), Calendar (reads ending date + round due dates) |
+| Assets | Ownership record, valuation, depreciation | Cash balance | Transactions (purchase/sale), Wallets (funding/proceeds) |
+| Loans / Loan Payments | Counterparty relationship, outstanding balance, due date | Cash balance | Transactions (disbursement/repayment), Wallets, Calendar (reads due date) |
+| Budgets | Planned amount per category per month | Actual spend | Transactions (read-only comparison), Categories |
+| Recurring Templates | Forecast schedule | The posted record itself | Transactions (created upon posting), Calendar (reads next-due date) |
+| Categories | Classification taxonomy, lifecycle state (active/retired) | Financial totals, the identity of historical transactions already tagged with it | Transactions, Budgets |
+| Receivables | Customer relationship, amount owed, due date, status (Outstanding/Partial/Collected/Written Off) | Any cash balance — creating one never moves money | Transactions (only the moment cash is actually collected), Calendar (reads due date) |
+| Calendar Events | Freeform event data (title, date, note, recurrence rule, reminder lead time), optional Google Calendar sync reference | Any balance, any transaction, any financial fact | Optionally: Categories/Wallets (soft link only), Google Calendar (outward sync) |
+| Notifications | Alerts derived from other modules' state | Any financial fact | Read-only observers of Loans, Assets, Equbs, Recurring, Calendar Events |
+| Audit Log | Permanent record of every write | Nothing else — it is pure history | Every module, one entry per action |
+
+---
+
+## 6. SERVER-SIDE OPERATION CATALOG (DESCRIBED, NOT CODED)
+
+Every operation below runs as a single atomic server-side function. Each description states: purpose, what it touches, what it guarantees, and what happens on failure. None of these are ever split into multiple client-side calls.
+
+**6.1 Post Transaction** — Creates one Income or Expense entry against one wallet. Validates category-specific requirements (an Equb category requires an equb reference, an Asset category requires an asset reference, a Loan category requires a loan reference). Updates the wallet's running totals and writes the audit entry, together, or not at all. Rejects an identical resubmission (same user, amount, wallet, category) within a short replay window.
+
+**6.2 Post Transfer** — Moves an amount from one wallet to another. Debits one wallet's total-out and credits the other's total-in as one operation. A transfer never has a category and never appears in category-based reports, only in wallet and cash-flow views.
+
+**6.3 Post Split Payment** — Accepts one logical event (type, date, category, optional equb/asset/loan reference, note) plus two or more wallet legs (wallet + amount pairs). Creates the parent split-payment reference and every transaction leg in one atomic operation. If any single leg fails validation (bad wallet, non-positive amount, mismatched total), the entire operation is rejected — none of the legs post. The sum of the legs must equal the stated total for the event; this is enforced server-side, not just in the UI.
+
+**6.4 Reverse/Delete Transaction or Split Payment** — Never physically deletes a posted money row. Marks it as reversed/deleted and writes an opposing adjustment to the wallet totals so the balance is restored, all inside one atomic operation, with a full audit entry capturing the before and after state. For a split payment, reversing the parent reverses every one of its legs together — a split payment cannot be partially reversed leg by leg.
+
+**6.5 Create Asset / Sell or Dispose Asset** — Creating an asset with a funding wallet specified posts a linked Expense transaction (category: Asset Purchase) and writes the asset record in the same atomic operation — the asset never exists without its funding transaction existing too, if a funding wallet was specified. Selling an asset posts a linked Income transaction (category: Asset Sale) crediting the chosen wallet and updates the asset's status and sold values, again as one atomic step. Disposing an asset with no sale value updates status only, with no transaction created, since no cash moved.
+
+**Sale-during-depreciation rule:** the moment an asset's status changes to Sold or Disposed, its `current_value` calculation freezes permanently at whatever value it held on the sale/disposal date — the depreciation formula never continues to run against a sold asset. For a sale, the record additionally stores the actual sold value as its own field, separate from the frozen depreciated value, so reports can show both "what the books said it was worth" and "what it actually sold for" (the difference being a realized gain or loss, which the Net Worth and Assets report tabs should surface explicitly rather than silently netting away).
+
+**Depreciation method (new in v9):** every asset is created with an explicit depreciation method, useful life (in months, Ethiopian-calendar-aware per Section 3), and salvage value — never a hardcoded assumption baked into the formula.
+- **Straight-line** (default): `(purchase value − salvage value) / useful life in months`, applied evenly each month. This is the default because it's the method a small business can explain to a partner in one sentence, and matches how most Ethiopian small-business bookkeeping already treats depreciation.
+- **Declining-balance** (optional, per-asset override): applies a fixed percentage to the asset's current (not original) book value each period, front-loading depreciation — offered for asset classes (e.g. vehicles, computing equipment) where partners specifically want that pattern, but never the default, since it's harder to reason about at a glance.
+- The chosen method and its inputs (useful life, salvage value, declining-balance rate if applicable) are stored on the asset record itself, not on a global setting — different assets legitimately depreciate differently, and switching a business-wide default later must never silently recompute the depreciation history of assets already on the books.
+- `current_value` is always a computed read (per Non-Negotiable #8), recalculated from purchase date, method, and inputs — never a value that's incrementally decremented and stored, which could drift.
+
+**6.6 Create Loan / Post Loan Payment / Delete Loan Payment** — Creating a loan optionally posts a linked disbursement transaction against the specified wallet (money leaving for a loan given, money arriving for a loan taken) and initializes the outstanding balance to the principal, atomically. Posting a payment splits the amount into a principal portion (which reduces outstanding balance) and an interest portion (which is recorded for reporting but never reduces the principal), posts the linked wallet transaction, and updates the loan's outstanding balance and status — one atomic step. Deleting a payment reverses both the wallet transaction and the outstanding-balance change together; a payment cannot be deleted while leaving the balance stale.
+
+**Interest calculation method (new in v9):** every loan is created with an explicit interest method — never an implicit assumption:
+- **No interest** (default) — common for informal partner-to-partner or business-to-employee loans; the full payment amount is principal.
+- **Flat rate** — interest is a fixed percentage of the original principal, computed once at loan creation and spread evenly across the expected payment schedule; simple to explain, doesn't recalculate as the balance shrinks.
+- **Reducing-balance (simple interest)** — interest for each payment period is calculated on the *outstanding* principal as of that period, not the original amount; this is the method a real lender would expect and the one the build should treat as "the real one" if a partner asks for standard interest behavior.
+- Whichever method is chosen, the interest owed for a given payment is computed server-side at the moment the payment is posted (using the loan's method, rate, and current outstanding balance) — never entered manually as a free-text number, so a partner can't accidentally misstate the principal/interest split and quietly corrupt the outstanding-balance math.
+- The loan record stores the method and rate; changing a loan's interest method mid-loan is not offered — a loan's terms are fixed at creation, consistent with the general principle that historical financial terms don't retroactively change (see Section 12's category-rename rule, which draws the same line between "labels can change" and "terms/history cannot").
+
+**6.7 Advance Recurring Template** — When a recurring entry is posted or explicitly skipped, the template's next-due date advances according to its frequency (using Ethiopian-calendar month boundaries per Section 3), and — if posted — a normal transaction is created referencing that template. A daily template advances by one day; weekly by seven days; monthly to the same day next month, falling back to the last valid day of that month where the exact day doesn't exist (including Pagume's short length). This same advancement logic is reused, unmodified, by recurring Calendar Events (Section 7a) so the two modules never implement date math twice.
+
+**6.8 Equb Round Settlement** — Marking a round as paid or won posts the corresponding transaction (contribution or winning) and updates the round's status and the parent equb's paid-round count together. When an equb is marked Won or Completed, any recurring template linked to it is automatically deactivated as part of the same operation, and the affected user is notified.
+
+**Ending-date computation and freeze rule (new in v9):** an equb's ending date is never entered manually — it is computed as start date + (number of participants × round interval), read from the equb's own schedule, and recalculated live if rounds are skipped or reordered so it can never silently drift from the actual schedule (per the Reconciliation-by-design non-negotiable). It is displayed on the Equb list/card view, detail view, and in the Calendar module (Section 7a), in Ethiopian calendar by default. The moment an equb's status changes to Completed or is terminated early, its ending date freezes permanently to the actual last-round date, mirroring the freeze pattern already defined for asset sales in 6.5 — it never continues to be recalculated against a closed equb. An equb approaching its ending date (within a configurable lead time) is eligible for a Notification, the same way an overdue round already is.
+
+**6.9 Retire/Replace Category** — Described fully in Section 12. Never deletes a category that has ever been used by a transaction; only flips it to an inactive state and, optionally, records a "replaced by" pointer to a new category for future entries.
+
+**6.10 Write Audit Entry** — Not a standalone action the client ever calls directly — it is a mandatory side effect bundled into every one of the operations above. It captures who, what action, which entity, the state before, the state after, and when. No operation above is considered complete unless its audit entry was written in the same atomic unit.
+
+**6.11 Create/Edit/Delete Calendar Event (new in v9)** — Standard CRUD on the Calendar Events table, scoped to the business (visible to all Partners — a shared operational calendar, not a personal one). Because a Calendar Event never touches a balance, it does not require the full atomic transaction-plus-audit machinery of 6.1–6.8; it is not a money-touching action under Non-Negotiable #2. It still writes a lightweight audit entry (who created/edited/deleted it, when) since anything shared across partners should stay traceable. If the event has a recurrence rule, the same date-advancement logic as 6.7 governs how it repeats. If the event has a Google Calendar sync reference, deleting or editing it also updates or removes the corresponding external event (Section 7a).
+
+**6.12 Calendar Aggregation Read (new in v9)** — Not a stored table and not a write operation at all — a query-time union of Calendar Events plus the live next-due dates already owned by Recurring Templates, Loan due dates, and Equb round/ending dates. This keeps the one-ledger-many-doors principle intact: the Calendar view never forks these dates into its own storage, so nothing it displays can drift out of sync with the module that actually owns that date.
+
+**6.13 Create Receivable (new in v9)** — Records that a customer owes the business a specific amount, with an optional expected/due date and a note (e.g. what was sold or delivered). This is a pure record-keeping write — **no transaction is created and no wallet is touched**, because no cash has moved. It is not a money-touching action under Non-Negotiable #2, so it doesn't require Section 6's atomic transaction-plus-audit machinery, but it still writes a lightweight audit entry (who recorded it, when), consistent with the same pattern used for Calendar Events (6.11).
+
+**6.14 Collect Receivable (full or partial) (new in v9)** — The operation that actually matters for cash-basis correctness. When a customer pays — in full or in part — this posts an ordinary Income transaction (6.1) against the wallet the cash was deposited into, **dated to the day the cash was actually received** (defaulting to today, never backdated to the receivable's creation date), and reduces the receivable's outstanding amount by the collected amount, in one atomic operation. If the collected amount brings the outstanding balance to zero, the receivable's status flips to Collected; a partial payment leaves it Outstanding with the reduced balance and a payment history. Because this creates a real Transaction, it is fully subject to Non-Negotiables #1–#8 like any other money-touching operation — this is the one Receivables operation that is not lightweight.
+
+**6.15 Write Off Receivable (new in v9)** — Marks a receivable as uncollectible when the business accepts it will never be paid. Like creating a receivable, this touches no wallet and creates no transaction — the money was never received, so there is nothing to reverse on the cash side — it is purely a status change (to Written Off) with an audit entry capturing why and by whom.
+
+---
+
+## 7. SECURITY & ACCESS MODEL
+
+Access control exists in two layers, and the second layer is the one that actually matters:
+
+- **UI layer** — hides screens and buttons a role shouldn't use, for a clean experience.
+- **Data layer (the real gate)** — every table and every server-side operation independently checks the requester's role and identity before allowing the action, regardless of what the UI shows or hides. A Partner account calling a SuperAdmin-only operation directly (e.g. via a raw API call bypassing the UI) must be refused by the database's own row-level security, not merely by the absence of a button.
+
+**Row-Level Security (RLS) posture (Supabase/Postgres):**
+- RLS is enabled on every table with no exceptions, including lookup/reference tables — a table with RLS off by omission is treated as a defect, not a convenience.
+- Default-deny: policies are additive grants, never subtractive. A table with no matching policy for a given role returns nothing, not an error that could be swallowed client-side.
+- SuperAdmin-only tables (Audit Log reads, user management writes) have no Partner-role policy at all — not a policy that checks a role column, since that pattern silently breaks if the column is ever renamed or nulled. Absence of a policy is the safeguard.
+- Money-touching writes (Section 6) are never performed by a raw client-side `insert`/`update` against a table — they go through Postgres functions (RPCs) called with `security definer`, so the actual balance math and audit write happen inside a function the client cannot bypass or partially execute. The client's role only needs `execute` on the RPC, not `insert`/`update` on the underlying tables.
+- Read policies are scoped to "business membership," not "row owner" — since this is a shared partner ledger, any authenticated Partner or SuperAdmin can read any wallet, transaction, equb, loan, asset, or calendar event belonging to the business; there is no per-partner data siloing on financial records, only on role-gated actions (user management, audit log).
+- Every RPC re-validates the caller's role server-side even though RLS already restricts table access — defense in depth, per Non-Negotiable #5. A function is never trusted to be safe just because it's only called from a screen a Partner can't see.
+
+**Session & auth:**
+- Supabase Auth (email/password, optionally magic link) issues the session; the JWT's role claim is what every RLS policy and RPC check keys off of — never a role value read from a client-supplied field.
+- Session tokens are refreshed silently by the Supabase client SDK; no token or secret is ever persisted in plaintext beyond what the SDK itself manages.
+- Device-level app lock (PIN/biometric) is an additional, separate layer on top of the Supabase session and is described fully in Section 15 — it is a local re-authentication gate, not a replacement for server-side auth.
+
+---
+
+## 7a. CALENDAR & UPCOMING EVENTS MODULE (new in v9)
+
+This module is a natural extension of the Notifications layer described in Section 4, but broader in scope: rather than only surfacing alerts about existing records, it gives partners a single forward-looking view of everything scheduled — bills, obligations, and freeform events — with the option to sync outward to Google Calendar.
+
+**Module classification:** Calendar is a **derived + connector** layer, not a source of truth for money. It never posts a transaction and never touches a wallet balance directly, consistent with the one-ledger principle in Section 4.
+
+**What populates the calendar automatically (read-only, derived from existing modules — see 6.12):**
+- Recurring Template next-due dates (rent, electricity, internet, salaries, etc.)
+- Equb round due dates and the equb's computed ending date (6.8)
+- Loan payment due dates
+- Asset-related dates, if such fields exist (e.g. warranty expiry, scheduled maintenance)
+
+**What can be added directly (Calendar Events — see 5, 6.11):**
+- Freeform events not tied to a financial record: e.g. a manually entered "Electric bill — estimate" reminder before a formal Recurring Template exists for it, partner meetings, tax filing deadlines, license renewals.
+- Fields: title, date (stored Gregorian, displayed Ethiopian per Section 3), optional note, optional recurrence rule (reusing the daily/weekly/monthly advancement logic and Pagume-fallback behavior from Section 6.7), optional reminder lead time, and an optional soft link to a wallet/category if the partner wants it to later graduate into a real Recurring Template.
+
+**Google Calendar Integration:**
+
+- OAuth 2.0, **per-partner** — each partner connects their own Google account; this is not a shared business credential. The refresh token is stored server-side only, tied to that partner's profile, per Non-Negotiable #9 (no secrets in the client) — handled identically to any other third-party API key in this system.
+- **Default sync direction is outward only:** PlusZone-originated items (Calendar Events, and optionally the derived due-dates from 6.12) are pushed to the partner's connected Google Calendar as events, each tagged with an external-event-ID reference stored back on the PlusZone side so future edits/deletes stay linked instead of creating duplicates.
+- **Inbound sync is optional and narrowly scoped** if included at all — e.g. limited to one calendar the partner explicitly designates — since pulling a partner's entire personal Google Calendar into a shared business app is a privacy overreach the spec should avoid by default.
+- Sync runs as a **background job, never request-blocking** — if Google's API is slow or briefly unavailable, that must never block or fail a local Create/Edit/Delete Calendar Event operation (6.11). Local-first, sync-eventually.
+- **Failure handling:** if a sync push fails (expired token, revoked access), the event still exists correctly in PlusZone; the partner receives a Notification that reconnection is needed, rather than a silent failure or a blocked UI.
+
+**UI behavior:**
+- Default view: month grid in Ethiopian calendar (toggle to Gregorian per Section 3's display rule), showing a color- or icon-coded mix of derived items (bills, loan due dates, equb rounds/endings) and manually added Calendar Events.
+- Tapping a derived item deep-links to its source record (the Recurring Template, Loan, or Equb) rather than opening an editable calendar-native form — since the Calendar module doesn't own that data, it shouldn't offer to edit it directly.
+- Tapping a Calendar Event opens a standard edit form (6.11).
+- A per-partner setting controls whether their Google Calendar connection is active and which items sync outward.
+
+---
+
+## 8. NOTIFICATIONS MODULE (DETAIL)
+
+Notifications are generated, never manually posted — they are the human-facing surface of state that already exists elsewhere (Section 4). No notification is ever a source of truth for anything.
+
+- **Triggers:** loan payment overdue or due within N days; asset fully depreciated or nearing end of useful life; equb round due within N days; equb approaching its computed ending date (Section 6.8); recurring template due or overdue; calendar event due within its configured lead time; Google Calendar sync failure requiring reconnection (Section 7a).
+- **Generation:** a scheduled server-side job (not a client poll) evaluates trigger conditions on a fixed interval (e.g. hourly) and upserts notification rows keyed by (trigger type, source entity, due date) so the same condition never produces duplicate notifications — this reuses the same idempotency discipline as Non-Negotiable #7, applied to a read-layer concern.
+- **Delivery:** in-app notification center (bell icon, unread count) is the baseline. Push/email delivery, if added, is a fan-out from the same generated row — never a second, independently-triggered code path that could disagree with what the in-app center shows.
+- **Dismissal:** marking a notification read/dismissed only changes the notification row's own status; it never touches the underlying loan, asset, equb, or calendar record it refers to.
+- **Scoping:** notifications are visible business-wide (any Partner can see that rent is due), consistent with the shared-ledger read model in Section 7, not privately scoped per partner — except where a notification concerns a partner's own Google Calendar sync failure, which is visible only to that partner.
+- **Grouping and ordering (UX requirement):** the notification center groups items by urgency tier — Overdue, Due this week, Upcoming, Informational — rather than a single flat reverse-chronological list. Overdue always renders first regardless of when it was generated. A flat list trains people to stop reading past the first few items; tiering keeps the thing that actually needs action from getting buried under routine reminders.
+- **One-tap resolution:** each notification's primary action jumps straight to the place that resolves it, pre-filled where possible — e.g. tapping "Rent due" opens Quick Entry (Section 17) pre-filled with that Recurring Template's wallet, category, and amount, rather than opening a static detail page the partner then has to act on separately.
+
+---
+
+## 9. AI FINANCE ASSISTANT (DETAIL)
+
+- **Access pattern:** read-only, always. The assistant is handed a summarized snapshot (current wallet balances, recent transaction trends, loan/asset/equb status summaries, budget-vs-actual deltas) — never a raw dump of every table, and never a channel with `insert`/`update`/`delete` capability of any kind, per Section 4.
+- **Snapshot construction:** built server-side by a dedicated read-only query layer, the same way a report tab is built (Section 10) — the assistant's context is itself a derived view, traceable back to the ledger, not a separate hand-maintained summary that could drift stale.
+- **Scope of answers:** questions about the business's financial state (cash position, spending trends, loan exposure, equb obligations, upcoming calendar items). The assistant explicitly cannot post a transaction, adjust a budget, create a calendar event, or take any action on the user's behalf — if a user asks it to "pay off this loan," the correct behavior is to explain what that would involve and hand off to the actual Loan Payment screen, not to attempt the write itself.
+- **Data minimization:** the snapshot excludes raw audit log entries (who-did-what detail) and any partner-specific personal data beyond what's needed to answer the financial question asked.
+
+---
+
+## 10. REPORTS & EXPORTS (DASHBOARD)
+
+- **Dashboard (landing view):** KPI cards (total cash across wallets, net worth, outstanding loans given/owed, upcoming calendar items in the next 7 days) plus Chart.js visualizations — cash flow over time (line), spend by category (donut/bar), budget-vs-actual (bar). Every chart is fed by a query against transactions/transfers/loans/assets, never a cached or hand-computed number, per Section 4's "recomputable or it's a defect" rule.
+- **Report tabs:** Cash Flow, Net Worth, Loans, Assets (with realized gain/loss surfaced per the sale-during-depreciation rule in 6.5), Equbs (including ending dates), Budgets vs Actual, Calendar (Section 7a's aggregation view). Each tab supports an Ethiopian/Gregorian date-range toggle per Section 3.
+- **Drill-down:** every chart element and KPI card is clickable through to the underlying list of transactions that produced it — this is the practical enforcement of the "traceable back to the ledger" rule, not just a design nicety.
+- **First-use / empty state (UX requirement):** before any wallet or transaction exists, the Dashboard never renders empty charts and zeroed KPI cards, which reads as broken rather than new. Instead it shows a short, direct setup walkthrough — create your first wallet, log your first transaction — with the KPI cards and charts appearing progressively as real data starts to exist. This is the dashboard-specific instance of the general empty-state rule in Section 18: an invitation to act, not a blank or apologetic screen.
+
+---
+
+## 11. NON-FUNCTIONAL REQUIREMENTS & TECH STACK MAPPING
+
+- **Frontend:** React + Vite, Zustand for client state (UI state and cached read-models only — Zustand never becomes a second source of truth for a balance; it's repopulated from Supabase reads, never locally mutated on a financial write), Tailwind CSS for styling, Chart.js for the visualizations in Section 10.
+- **Backend:** Supabase — Postgres for storage and RLS (Section 7), Supabase Auth for identity, Postgres functions (`security definer` RPCs) for every operation in Section 6, Supabase Realtime for live balance/notification updates across partners' open sessions without a manual refresh.
+- **Realtime behavior:** when one partner posts a transaction, every other partner's open session reflects the updated wallet balance and any new notification within the same session, via a Realtime subscription — not a polling loop.
+- **Offline/latency handling:** Calendar Events (6.11) and other non-money-touching writes may optimistically update local Zustand state before server confirmation, for responsiveness; money-touching operations (Section 6) never optimistically update a balance — the UI shows a pending state and only reflects the new balance once the server-side RPC confirms, per Non-Negotiable #3.
+- **Performance targets:** dashboard KPI load under 1s on a typical connection; report tab drill-down under 500ms; realtime balance propagation to other sessions under 2s.
+
+---
+
+## 12. CATEGORY LIFECYCLE RULES
+
+- Categories are never hard-deleted once used by any transaction, budget line, or recurring template — deleting a category that has history is not offered as an action; only **retiring** it is.
+- **Retire:** flips `active = false`. Retired categories disappear from "new entry" pickers but remain fully intact on every historical transaction, report, and export that already referenced them — a retired category is a filter state, not an erasure.
+- **Replace-forward:** retiring a category can optionally set a `replaced_by` pointer to a new category. This affects only *future* entries guided toward the new category (e.g. the UI can suggest the replacement when a user starts typing the old name) — it never rewrites the category on existing transactions. History keeps saying what it said at the time.
+- **Rename:** a category's display name can be edited in place without retiring it; because transactions store a category *reference* (foreign key), not a copied string, a rename instantly and correctly reflects across all historical transactions and reports — this is the one case where changing a category *does* affect how history displays, by design, since the identity of the category hasn't changed, only its label.
+- **Reactivation:** a retired category can be reactivated, which simply flips `active` back to `true` — no data was ever at risk during retirement, consistent with the soft-delete non-negotiable (#6).
+
+---
+
+## 13. DATA EXPORT & STATEMENT GENERATION
+
+- **Formats:** CSV (raw transaction-level export for a date range, filterable by wallet/category/type) and PDF statements (formatted, letterhead-style, suitable for sharing outside the business — e.g. with a bank).
+- **PDF statements** show both Ethiopian and Gregorian dates side by side per Section 3's rule for documents likely to leave the business, and include: opening balance, itemized entries, closing balance, and a checksum/summary line that must match the wallet's live computed balance for that period — if it doesn't, generation fails loudly rather than producing a document that could quietly disagree with the ledger.
+- **Scope:** exports can be scoped to a single wallet, a single loan/equb/asset's full history, or the whole business — always generated server-side from a live query against the ledger (Section 4), never from a client-side cached snapshot.
+- **Access:** any Partner can generate an export/statement for any business data (consistent with Section 7's shared-ledger read model); export generation itself is not a money-touching action and doesn't require the atomic operation machinery of Section 6, but is still audit-logged (who exported what, when) since exports can leave the business.
+
+---
+
+## 14. BACKUP & DISASTER RECOVERY
+
+- **Automated backups:** daily automated Postgres backups via Supabase's built-in backup capability (point-in-time recovery where available on the project's plan tier), retained on a rolling window (minimum 30 days).
+- **Outside the app's runtime:** backups are infrastructure-level, not a feature users interact with day to day (Section 4) — there is no "restore" button inside PlusZone itself; recovery is a SuperAdmin/operator action performed against the Supabase project directly.
+- **Verification:** backup integrity should be spot-checked periodically (e.g. a quarterly restore-to-staging drill) rather than assumed — a backup that has never been test-restored is not a verified backup.
+- **Export as a secondary safety net:** the CSV/PDF exports in Section 13, while not a substitute for a real database backup, give partners an independent, human-readable copy of the ledger they can retain outside the system.
+
+---
+
+## 15. DEVICE-LEVEL APP LOCK (PIN / BIOMETRIC)
+
+- A local re-authentication gate on top of the existing Supabase session (Section 7) — after a configurable idle timeout or app backgrounding, the app requires a device PIN or platform biometric (Face ID/Touch ID/Android biometric) before showing any financial data again.
+- This is a **client-side UX gate, not a security boundary that replaces server-side auth** — the underlying Supabase session and RLS checks are unaffected by whether the app lock is engaged; a bypassed app lock never grants access to anything the session's actual role couldn't already do.
+- Per-partner setting: each partner enables/configures their own app lock (timeout duration, PIN vs biometric preference); this is a personal device preference, not a business-wide policy stored in the shared ledger.
+- Failure/fallback: if biometric is unavailable or fails repeatedly, fall back to PIN; if PIN is forgotten, recovery is via the normal Supabase Auth login (email/password), not a support backdoor into the local lock.
+
+---
+
+## 16. BUILD ORDER
+
+The build proceeds in this order, stopping at each checkpoint for human confirmation before continuing:
+
+1. **Foundation:** Supabase project setup, Auth, Profiles table + role model, base RLS posture (Section 7).
+2. **Core ledger:** Wallets, Transactions, Transfers, and the Post Transaction / Post Transfer RPCs (6.1–6.2), with audit log (6.10) wired in from the start — not bolted on later.
+3. **Split Payments** (6.3) and Reverse/Delete (6.4), since later modules depend on these patterns.
+4. **Categories** with lifecycle rules (Section 12), then Budgets (comparison-only, read against Transactions).
+5. **Assets** (6.5) and **Loans** (6.6), each wired to their linked-transaction pattern, then **Receivables** (Section 22, 6.13–6.15) — built right after Loans since the pattern is closely related (a counterparty owes the business), but note the key difference: creating a Receivable never posts a transaction, only collecting one does.
+6. **Equbs** (6.8) including the computed/frozen ending date.
+7. **Recurring Templates** (6.7).
+8. **Ethiopian/Gregorian calendar system** (Section 3) — retrofitted consistently across every date field created in steps 1–7 before moving on, since this is cross-cutting and far harder to retrofit later than to build in now.
+9. **Calendar & Upcoming Events module** (Section 7a): Calendar Events CRUD (6.11), Calendar Aggregation Read (6.12), then Google Calendar OAuth/outward sync as a final sub-step.
+10. **Notifications** (Section 8), reading off everything built in steps 2–9.
+11. **Dashboard & Reports** (Section 10), Chart.js visualizations, drill-down.
+12. **Data Export & Statements** (Section 13).
+13. **AI Finance Assistant** (Section 9), last, since it depends on the summarized read-layer being stable.
+14. **App Lock** (Section 15) and **Backup verification** (Section 14) as final hardening steps before go-live.
+
+---
+
+## 17. UX & INTERACTION DESIGN — QUICK ENTRY FLOW
+
+This section specifies the primary daily-use interaction of the app — logging a transaction — as a first-class UX requirement, not an implementation detail left to whoever builds the form.
+
+**Why this gets its own section:** most sessions in this app are a partner logging one expense or income entry and leaving. If that flow is slow or buried, the whole app feels slow, regardless of how solid the ledger underneath is. Quick Entry is treated as a cross-cutting UX requirement the same way the Ethiopian calendar is treated as a cross-cutting data requirement (Section 3).
+
+**Reachability:**
+- A persistent entry point to Quick Entry is available from every screen in the app, not just the Dashboard — a floating action button on mobile (bottom-anchored, thumb-reachable one-handed), and a keyboard shortcut plus a persistent header button on desktop.
+- Opening Quick Entry never navigates away from the current screen's context if avoidable — it opens as an overlay/sheet, so a partner mid-report can log an entry and land back where they were.
+
+**Speed defaults:**
+- The form remembers each partner's most recently used wallet and category pairing (per-partner, not global) and pre-selects it on open — the partner can change it, but the default guess should be right most of the time for a small team's repetitive spending patterns.
+- The amount field accepts simple inline arithmetic (e.g. typing `1200+350` resolves to `1550`) so a partner adding up several receipts doesn't need a separate calculator — this is a client-side input convenience only; the value that actually reaches the Post Transaction RPC (6.1) is always the final resolved number, stored per Non-Negotiable #1's fixed-point rule.
+- Numeric keypad auto-focused on mobile the instant the sheet opens.
+- Date defaults to today (in Ethiopian calendar display, per Section 3) with a one-tap "yesterday" shortcut, since same-day and previous-day logging cover the large majority of entries.
+
+**Confirmation and feedback:**
+- On submit, the sheet closes with a brief, specific confirmation (e.g. "ETB 1,550 logged to Main operating account") rather than a generic success toast — consistent with the interface-voice conventions used elsewhere (specific, active-voice confirmations, no exclamation marks).
+- If the Post Transaction RPC (6.1) is rejected (validation failure, idempotency replay catch), the sheet stays open with the entered values intact and a plain-language explanation of what to fix — never a raw error string, and the partner never has to re-type the whole entry to correct one field.
+- The balance change is optimistic only in the sense of an immediate pending-state indicator; per Section 11's realtime/latency rule, the actual displayed wallet balance updates only once the server confirms, never before.
+
+**Scope boundary:** Quick Entry covers ordinary income/expense Transactions (6.1) and, where the category demands it, the associated Equb/Asset/Loan reference. Split Payments (6.3), Asset purchases/sales (6.5), and Loan disbursements/payments (6.6) remain on their own dedicated screens rather than being folded into Quick Entry — those involve enough additional required fields (multiple wallet legs, asset details, principal/interest split) that cramming them into a fast-entry sheet would slow down the common case to accommodate the uncommon one.
+
+---
+
+## 18. MODERN UX & INTERFACE POLISH
+
+This section is a checklist of interface-quality expectations that apply across every screen — the baseline a person now expects from any well-built app in 2026, independent of any single module's functional spec above.
+
+**Theming — light/dark mode:**
+- Full light and dark themes, not just a dark-tinted overlay on the light theme's colors — separate, deliberately chosen palettes for both, since numbers (the core content of a finance app) need to stay legible and unambiguous in either.
+- Default follows the device/OS setting (`prefers-color-scheme`) on first load; a manual override toggle lives in a persistently reachable spot (account/settings menu, not buried), and the override is a per-partner preference, stored client-side or on the partner's profile — never a business-wide setting.
+- Every custom color used anywhere in the app (charts, KPI cards, category tags, notification severity) is defined for both themes at build time — a color that "happens to still be readable" in the theme it wasn't designed for is treated as a defect.
+- Charts (Chart.js) re-theme along with the rest of the UI — axis labels, gridlines, and data colors must all pass contrast checks in both themes, not just the light one.
+
+**Responsiveness:**
+- Every screen works down to a single mobile column with no horizontal scrolling for core flows (Quick Entry, Dashboard, any list view) — desktop layouts are progressive enhancement on top of a mobile-solid base, not the other way around.
+- Tables/reports with many columns degrade gracefully on small screens (stacked cards or horizontal scroll within a contained wrapper), never breaking the page layout.
+
+**Loading and empty states:**
+- Skeleton placeholders (not spinners) for anything that loads data into a layout the person is about to read (dashboard KPI cards, report tabs, transaction lists) — a skeleton previews the shape of what's coming and feels faster even at the same actual latency.
+- A spinner is reserved for actions with no meaningful shape to preview (submitting a form, waiting on a single RPC call).
+- Every list/table has a designed empty state (per the interface-voice conventions already used elsewhere in this spec — an invitation to act, not an apology), not a blank space or a raw "No data" string.
+
+**Feedback and micro-interactions:**
+- Toast/inline confirmations are specific and brief (Section 17's Quick Entry confirmation pattern extends to every action in the app — "Category retired," "Export ready," never a generic "Success").
+- Motion is used sparingly and purposefully: a subtle transition on state changes (sheet open/close, balance update, notification arrival) is welcome; decorative animation is not. `prefers-reduced-motion` is respected everywhere motion is used.
+- Destructive or hard-to-reverse actions (deleting a partner, retiring a category with history, disconnecting Google Calendar sync) get an explicit confirmation step — but routine reversible actions (Section 6.4's reverse/delete transaction) should not be over-confirmed, since soft-delete already makes them safe by design.
+
+**Accessibility baseline:**
+- Full keyboard navigation for every interactive element, visible focus rings (not suppressed for aesthetics), and correct tab order through forms including Quick Entry.
+- Color is never the only signal for meaning (loan overdue, budget over threshold, sync failure) — pair color with an icon or label, since colorblind partners and both themes both need to convey the same information.
+- Every icon-only control has an accessible label; every image/chart has a text alternative summarizing what it shows.
+
+**Navigation and findability:**
+- A persistent, collapsible sidebar (already part of the dashboard redesign) stays consistent across every screen, with the current section always visually indicated.
+- A lightweight command/search palette (keyboard shortcut, e.g. `Cmd/Ctrl+K`) for jumping directly to a wallet, loan, equb, or report tab by typing — small teams still accumulate enough records that scrolling through menus becomes friction within a few months of real use.
+
+**Installability:**
+- The web app is installable as a PWA (manifest, icons, offline-tolerant shell) so partners can add it to a home screen and open it like a native app, consistent with this being a daily-use operational tool rather than an occasional-visit website.
+
+---
+
+## 19. PROFIT / DIVIDEND DISTRIBUTION MODULE
+
+Section 2 establishes that the business runs on equal-split ownership economics, but until now the spec had no module that actually computes what each partner is owed. This closes that gap.
+
+**Module classification:** a **derived + reporting** layer, exactly like Budgets and Reports (Section 4) — it computes a distribution from the ledger, it never becomes a new source of truth, and it never moves money on its own.
+
+- **Computation:** for a chosen period (Ethiopian month, quarter, or custom range), the module sums net position (income minus expenses, excluding loan principal movements and asset purchases which aren't P&L events) across all wallets, then divides by the number of active Partner accounts — per Section 2, equal-split logic lives here in the reporting layer, never hardcoded as "three partners" anywhere in the schema.
+- **Distribution record:** running a distribution creates a read-only snapshot record (period, total distributable amount, per-partner share, computed-at timestamp) — this is a *statement*, not a payment. It does not move any money and does not touch a wallet balance.
+- **Marking as paid:** actually paying out a partner's share is not a new kind of operation — a partner "receiving" their dividend is an ordinary Transfer or Transaction (Section 6.1/6.2) posted like any other, optionally tagged with a reference back to the distribution snapshot it corresponds to, so the report can show "computed vs. actually paid" without the distribution module itself gaining write access to wallets.
+- **Re-running:** a distribution snapshot for a closed period can be recomputed (e.g. if a late transaction correction changes the numbers) but the old snapshot is retained, not overwritten — consistent with the soft-delete/immutability non-negotiables (#4, #6) applied to a reporting artifact instead of a transaction.
+- **Report surface:** shown as its own tab alongside Cash Flow, Net Worth, etc. (Section 10), with drill-down into exactly which transactions contributed to the distributable total for that period.
+
+---
+
+## 20. ADMIN OPERATIONS — ONBOARDING, AUDIT LOG VIEWER, SESSIONS
+
+**Partner onboarding:**
+- SuperAdmin generates an invite (email-based, via Supabase Auth's invite flow) with the new account pre-assigned the Partner role — there is no self-serve signup, since business membership isn't something a stranger should be able to request.
+- The invited partner sets their own password/completes auth on first login; until that point the invite is pending and consumes no "seat" in any per-partner settings (app lock, Google Calendar connection, etc.) since those are configured per-profile after the account is real.
+- Deactivating a partner (not deleting — consistent with Non-Negotiable #6 applied to identity, not just money) revokes their session and login ability but never touches their historical authorship on past transactions; "who posted this" must remain answerable forever, even for a partner who has since left the business.
+
+**Audit log viewer (SuperAdmin only):**
+- A dedicated, filterable screen — by actor, entity type, action type, and date range (Ethiopian/Gregorian toggle per Section 3) — reading directly off the immutable Audit Log described in Section 4/6.10.
+- Each entry expands to show the captured before/after state (6.10) in a readable diff-style view, not a raw JSON dump — this is a place a non-technical SuperAdmin needs to actually understand what changed.
+- The viewer is read-only in the strictest sense — no export-and-delete, no "clear old entries" action exists anywhere in the UI, since the Audit Log has no module that writes back to it or edits it (Section 4).
+
+**Session management (SuperAdmin only):**
+- A list of currently active sessions per partner (device/browser fingerprint, last-active timestamp, approximate location if available) with a "sign out this session" action.
+- This complements, not replaces, Section 15's device-level app lock — app lock protects a device that's still logged in but idle; session management handles the case of a lost/stolen device or an ex-partner's still-valid session that needs to be killed remotely.
+- Signing out a session is a lightweight auth action (revoking a Supabase session token), not a money-touching operation, so it doesn't require Section 6's atomic-operation machinery — but it is audit-logged, since forcibly ending another partner's session is exactly the kind of action that should be traceable.
+
+---
+
+## 21. CSV IMPORT & BULK ACTIONS
+
+**CSV import (spreadsheet migration path):**
+- Since PlusZone explicitly replaces spreadsheets (Section 2), there must be a defined, safe path for bringing in historical data rather than forcing manual re-entry of years of records.
+- Import is wallet-scoped and category-mapped: the partner uploads a CSV, maps its columns to PlusZone fields (date, amount, category, note) in a preview step, and maps their old free-text categories to PlusZone's actual Category entities (creating new ones where needed) before anything is committed — never an automatic guess-and-import.
+- **Validation before commit:** every row is validated (parseable date, valid amount, resolved category) and the partner sees a full preview — including which rows will fail and why — before a single row is written. This is a bulk application of Non-Negotiable #2 (atomicity): the entire import commits as one operation, or none of it does, never a partial import that leaves the ledger in a half-migrated state.
+- **Provenance:** imported transactions are tagged with an import batch reference (source filename, imported-by, imported-at) so they remain distinguishable from natively-entered ones in the Audit Log and, if needed, a whole batch can be identified and reversed together (using the same reverse pattern as Section 6.4, applied per-batch) if the import turns out to be wrong.
+- Imported transactions go through the same Post Transaction validation as any manually entered one (6.1) — an import is not a backdoor that skips category/reference validation.
+
+**Bulk actions (ongoing use, not just migration):**
+- **Bulk categorize:** select multiple existing transactions and reassign their category in one action — useful for cleanup after a category was miscategorized repeatedly. This is a batch of ordinary category-reassignment writes, each individually audit-logged (Section 6.10), not a single opaque "bulk update" audit entry that would hide which specific transactions changed.
+- **Bulk export selection:** select a filtered subset of transactions (by date range, category, wallet) and export just that selection, reusing Section 13's export machinery rather than a separate code path.
+- **Bulk reverse:** select multiple transactions (e.g. an entire mistaken import batch) and reverse them together — each reversal still follows Section 6.4's per-transaction reverse pattern; "bulk" here means triggering many correct atomic reversals in one user action, never a shortcut that skips the audit trail or the balance-restoring logic for the sake of speed.
+
+---
+
+## 22. ACCOUNTS RECEIVABLE (DEFERRED CUSTOMER PAYMENTS)
+
+**Why this module exists:** Section 4 states that a Transaction is dated when money actually moves, never when an obligation was created — but until now the spec had nowhere to record the obligation itself. A customer who owes money for a delivered sale is real business information (someone needs to follow up, someone needs to know it's outstanding) even though no cash has moved yet. Receivables is that record — and the reason "today's income" works correctly is simply that Section 6.14 posts the actual Income transaction on the day the cash arrives, not the day the sale happened. Nothing about the core ledger changes; this module just gives partners a place to track the gap between "sold" and "paid."
+
+**Module classification:** like Budgets, a **planning/tracking layer that never touches a wallet on its own** (Section 4) — except for the one moment cash actually arrives, at which point it's a normal door into the one ledger, same as every other module.
+
+- **What it owns:** customer name/reference, amount owed, optional expected due date, an optional link to the category the eventual income should post under (e.g. "Product Sales"), status (Outstanding, Partially Collected, Collected, Written Off), and a running log of partial collections.
+- **What it never owns:** any cash balance. Creating a Receivable (6.13) is invisible to every wallet, every KPI card, and every cash-flow report — it is deliberately *not* counted as income anywhere until real cash is collected (6.14). This is the enforcement mechanism for the cash-basis principle: a receivable existing is informational, not financial.
+- **Collection (6.14):** partial or full payments are logged against the receivable, each one posting a real, today-dated Income transaction. A customer who pays in three installments over two months produces three separate transactions, each dated to when that installment actually arrived — the income shows up spread across the real timeline of cash received, not lumped onto the original sale date.
+- **Write-off (6.15):** for money the business accepts it will never collect — a status change only, no transaction, since no cash was ever recovered and none needs to be reversed.
+- **Notifications & Calendar:** an overdue or upcoming-due receivable generates a Notification the same way an overdue loan does (Section 8), and its due date is readable through the Calendar Aggregation Read (6.12) alongside loan and equb dates (Section 7a) — so "who owes us money and when is it expected" sits in the same forward-looking view as everything else the business is waiting on.
+- **Reporting:** a Receivables tab alongside the others in Section 10, showing total outstanding, aging (how long each has been unpaid), and — critically — never contributing to any income total until it moves from Outstanding to (partially) Collected. The Dashboard's cash-position KPI cards reflect only collected cash, never expected cash, so partners are never misled into thinking money exists before it's actually in a wallet.
+
+---
+
+*This is the complete v9 build prompt — Sections 0 through 22 — ready to paste into Replit Agent or any AI build tool as the governing specification.*

@@ -34,11 +34,14 @@ export default function MoreScreen() {
   const MODULES = useMemo(() => {
     const base: Array<{ icon: string; label: string; route: string; color: string; desc: string }> = [
       { icon: "trending-down", label: "Loans", route: "/more/loans", color: c.loan, desc: "Track borrowed money" },
+      { icon: "inbox", label: "Receivables", route: "/more/receivables", color: "#F59E0B", desc: "Customer payments owed" },
+      { icon: "calendar", label: "Calendar", route: "/more/calendar", color: c.primary, desc: "Upcoming events & bills" },
       { icon: "repeat", label: "Recurring", route: "/more/recurring", color: c.income, desc: "Scheduled payments" },
       { icon: "target", label: "Goals", route: "/more/goals", color: c.accent, desc: "Business targets" },
       { icon: "package", label: "Assets", route: "/more/assets", color: c.transfer, desc: "Business inventory" },
       { icon: "bar-chart-2", label: "Reports", route: "/more/reports", color: c.equb, desc: "Financial analysis" },
       { icon: "list", label: "Activity Log", route: "/more/activity", color: c.textSecondary, desc: "Full audit trail" },
+      { icon: "cpu", label: "AI Assistant", route: "/more/ai-assistant", color: "#8B5CF6", desc: "Financial Q&A" },
     ];
     if (canManageCategories()) {
       base.push({ icon: "tag", label: "Categories", route: "/more/categories", color: c.primary, desc: "Manage categories" });

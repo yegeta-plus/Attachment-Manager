@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { computeEqubEndDate } from "@/utils/ethiopianCalendar";
 
 export type TransactionType =
   | "income" | "expense" | "transfer"
@@ -11,6 +12,8 @@ export type EqubInterval = "weekly" | "monthly" | "every_10_days" | "every_15_da
 export type LoanType = "friend" | "family" | "partner" | "bank";
 export type GoalType = "savings" | "revenue" | "profit" | "expense_reduction" | "custom";
 export type AssetCondition = "excellent" | "good" | "fair" | "poor";
+export type ReceivableStatus = "outstanding" | "partial" | "collected" | "written_off";
+export type CalendarEventRecurrence = "none" | "daily" | "weekly" | "monthly";
 
 export interface Wallet {
   id: string; name: string; type: WalletType;
@@ -63,7 +66,34 @@ export interface ActivityLog {
 }
 export interface UpcomingPayment {
   id: string; name: string; amount: number;
-  type: "equb" | "loan" | "recurring"; dueDate: string; daysLeft: number;
+  type: "equb" | "loan" | "recurring" | "receivable"; dueDate: string; daysLeft: number;
+}
+
+export interface ReceivableCollection {
+  id: string; amount: number; date: string; walletId: string; note?: string;
+}
+export interface Receivable {
+  id: string;
+  customerName: string;
+  amount: number;
+  outstanding: number;
+  dueDate?: string;
+  category: string;
+  status: ReceivableStatus;
+  note?: string;
+  createdDate: string;
+  collections: ReceivableCollection[];
+}
+
+export interface CalendarEvent {
+  id: string;
+  title: string;
+  date: string;
+  note?: string;
+  recurrence: CalendarEventRecurrence;
+  reminderDays: number;
+  category?: string;
+  color?: string;
 }
 
 export const DEFAULT_CATEGORIES = [
@@ -82,6 +112,8 @@ interface DataContextType {
   assets: Asset[];
   activityLogs: ActivityLog[];
   categories: string[];
+  receivables: Receivable[];
+  calendarEvents: CalendarEvent[];
   addWallet: (w: Omit<Wallet, "id">) => void;
   updateWallet: (id: string, w: Partial<Wallet>) => void;
   deleteWallet: (id: string) => void;
@@ -104,6 +136,13 @@ interface DataContextType {
   addCategory: (name: string) => boolean;
   updateCategory: (oldName: string, newName: string) => void;
   deleteCategory: (name: string) => void;
+  addReceivable: (r: Omit<Receivable, "id" | "outstanding" | "status" | "createdDate" | "collections">) => void;
+  collectReceivable: (id: string, amount: number, walletId: string, note?: string, userName?: string) => boolean;
+  writeOffReceivable: (id: string) => void;
+  deleteReceivable: (id: string) => void;
+  addCalendarEvent: (e: Omit<CalendarEvent, "id">) => void;
+  updateCalendarEvent: (id: string, updates: Partial<Omit<CalendarEvent, "id">>) => void;
+  deleteCalendarEvent: (id: string) => void;
   getTotalBalance: () => number;
   getMonthlyIncome: () => number;
   getMonthlyExpense: () => number;
@@ -113,11 +152,12 @@ interface DataContextType {
   getWeeklyData: () => { income: number[]; expense: number[]; labels: string[] };
   getUpcomingPayments: () => UpcomingPayment[];
   getTopCategories: (limit?: number) => { category: string; amount: number; percent: number }[];
+  getEqubEndDate: (equb: Equb) => string;
+  getOutstandingReceivables: () => number;
 }
 
 function genId() { return Date.now().toString() + Math.random().toString(36).substr(2, 9); }
 function today() { return new Date().toISOString(); }
-function daysFromNow(n: number) { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString(); }
 
 const KEYS = {
   wallets: "@pluszone/wallets",
@@ -129,7 +169,9 @@ const KEYS = {
   assets: "@pluszone/assets",
   logs: "@pluszone/logs",
   categories: "@pluszone/categories",
-  seeded: "@pluszone/seeded_v5",
+  receivables: "@pluszone/receivables",
+  calendarEvents: "@pluszone/calendar_events",
+  seeded: "@pluszone/seeded_v6",
 };
 
 const DataContext = createContext<DataContextType | undefined>(undefined);
@@ -144,12 +186,13 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [assets, setAssets] = useState<Asset[]>([]);
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
   const [categories, setCategories] = useState<string[]>(DEFAULT_CATEGORIES);
+  const [receivables, setReceivables] = useState<Receivable[]>([]);
+  const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
 
   useEffect(() => {
     const load = async () => {
       const seeded = await AsyncStorage.getItem(KEYS.seeded);
       if (!seeded) {
-        // Fresh start — clear everything and seed empty data
         await Promise.all([
           AsyncStorage.setItem(KEYS.wallets, JSON.stringify([])),
           AsyncStorage.setItem(KEYS.transactions, JSON.stringify([])),
@@ -160,18 +203,22 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           AsyncStorage.setItem(KEYS.assets, JSON.stringify([])),
           AsyncStorage.setItem(KEYS.logs, JSON.stringify([])),
           AsyncStorage.setItem(KEYS.categories, JSON.stringify(DEFAULT_CATEGORIES)),
+          AsyncStorage.setItem(KEYS.receivables, JSON.stringify([])),
+          AsyncStorage.setItem(KEYS.calendarEvents, JSON.stringify([])),
           AsyncStorage.setItem(KEYS.seeded, "1"),
         ]);
         setWallets([]); setTransactions([]); setEqubs([]); setLoans([]);
         setRecurringPayments([]); setGoals([]); setAssets([]); setActivityLogs([]);
-        setCategories(DEFAULT_CATEGORIES);
+        setCategories(DEFAULT_CATEGORIES); setReceivables([]); setCalendarEvents([]);
       } else {
-        const [w, t, e, l, r, g, a, logs, cats] = await Promise.all([
+        const [w, t, e, l, r, g, a, logs, cats, rec, cal] = await Promise.all([
           AsyncStorage.getItem(KEYS.wallets), AsyncStorage.getItem(KEYS.transactions),
           AsyncStorage.getItem(KEYS.equbs), AsyncStorage.getItem(KEYS.loans),
           AsyncStorage.getItem(KEYS.recurring), AsyncStorage.getItem(KEYS.goals),
           AsyncStorage.getItem(KEYS.assets), AsyncStorage.getItem(KEYS.logs),
           AsyncStorage.getItem(KEYS.categories),
+          AsyncStorage.getItem(KEYS.receivables),
+          AsyncStorage.getItem(KEYS.calendarEvents),
         ]);
         if (w) setWallets(JSON.parse(w));
         if (t) setTransactions(JSON.parse(t));
@@ -182,6 +229,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         if (a) setAssets(JSON.parse(a));
         if (logs) setActivityLogs(JSON.parse(logs));
         if (cats) setCategories(JSON.parse(cats));
+        if (rec) setReceivables(JSON.parse(rec));
+        if (cal) setCalendarEvents(JSON.parse(cal));
       }
     };
     load();
@@ -360,7 +409,67 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     setCategories(next); persist(KEYS.categories, next);
   }, [categories, persist]);
 
-  // ── Analytics ─────────────────────────────────────────────────────────────
+  const addReceivable = useCallback((r: Omit<Receivable, "id" | "outstanding" | "status" | "createdDate" | "collections">) => {
+    const newR: Receivable = { ...r, id: genId(), outstanding: r.amount, status: "outstanding", createdDate: today(), collections: [] };
+    setReceivables((prev) => { const next = [newR, ...prev]; persist(KEYS.receivables, next); return next; });
+    addLog({ actor: "User", actorRole: "Admin", action: "created", entityType: "Receivable", entityName: r.customerName, description: `Receivable ETB ${r.amount.toLocaleString()} from ${r.customerName}`, timestamp: today(), branch: "Main Branch" });
+  }, [persist, addLog]);
+
+  const collectReceivable = useCallback((id: string, amount: number, walletId: string, note?: string, userName = "User"): boolean => {
+    const rec = receivables.find((r) => r.id === id);
+    if (!rec || rec.outstanding <= 0 || amount <= 0) return false;
+    const collected = Math.min(amount, rec.outstanding);
+    const ok = addTransaction({ type: "income", amount: collected, walletId, category: rec.category || "Service Revenue", reason: `Collection from ${rec.customerName}${note ? " — " + note : ""}`, date: today(), createdBy: userName });
+    if (!ok) return false;
+    const col: ReceivableCollection = { id: genId(), amount: collected, date: today(), walletId, note };
+    setReceivables((prev) => {
+      const next = prev.map((r) => {
+        if (r.id !== id) return r;
+        const newOutstanding = Math.max(0, r.outstanding - collected);
+        const newStatus: ReceivableStatus = newOutstanding === 0 ? "collected" : "partial";
+        return { ...r, outstanding: newOutstanding, status: newStatus, collections: [...r.collections, col] };
+      });
+      persist(KEYS.receivables, next); return next;
+    });
+    addLog({ actor: userName, actorRole: "Admin", action: "paid", entityType: "Receivable", entityName: rec.customerName, description: `Collected ETB ${collected.toLocaleString()} from ${rec.customerName}`, timestamp: today(), branch: "Main Branch" });
+    return true;
+  }, [receivables, addTransaction, persist, addLog]);
+
+  const writeOffReceivable = useCallback((id: string) => {
+    setReceivables((prev) => {
+      const next = prev.map((r) => r.id === id ? { ...r, status: "written_off" as ReceivableStatus } : r);
+      persist(KEYS.receivables, next); return next;
+    });
+    addLog({ actor: "User", actorRole: "Admin", action: "edited", entityType: "Receivable", entityName: "Receivable", description: `Receivable written off`, timestamp: today(), branch: "Main Branch" });
+  }, [persist, addLog]);
+
+  const deleteReceivable = useCallback((id: string) => {
+    setReceivables((prev) => { const next = prev.filter((r) => r.id !== id); persist(KEYS.receivables, next); return next; });
+  }, [persist]);
+
+  const addCalendarEvent = useCallback((e: Omit<CalendarEvent, "id">) => {
+    const newE: CalendarEvent = { ...e, id: genId() };
+    setCalendarEvents((prev) => { const next = [...prev, newE]; persist(KEYS.calendarEvents, next); return next; });
+    addLog({ actor: "User", actorRole: "Admin", action: "created", entityType: "Calendar Event", entityName: e.title, description: `Event: ${e.title}`, timestamp: today(), branch: "Main Branch" });
+  }, [persist, addLog]);
+
+  const updateCalendarEvent = useCallback((id: string, updates: Partial<Omit<CalendarEvent, "id">>) => {
+    setCalendarEvents((prev) => { const next = prev.map((e) => e.id === id ? { ...e, ...updates } : e); persist(KEYS.calendarEvents, next); return next; });
+  }, [persist]);
+
+  const deleteCalendarEvent = useCallback((id: string) => {
+    setCalendarEvents((prev) => { const next = prev.filter((e) => e.id !== id); persist(KEYS.calendarEvents, next); return next; });
+    addLog({ actor: "User", actorRole: "Admin", action: "deleted", entityType: "Calendar Event", entityName: "Event", description: `Calendar event deleted`, timestamp: today(), branch: "Main Branch" });
+  }, [persist, addLog]);
+
+  const getEqubEndDate = useCallback((equb: Equb): string => {
+    return computeEqubEndDate(equb.startDate, equb.members, equb.interval);
+  }, []);
+
+  const getOutstandingReceivables = useCallback((): number => {
+    return receivables.filter((r) => r.status === "outstanding" || r.status === "partial").reduce((s, r) => s + r.outstanding, 0);
+  }, [receivables]);
+
   const getTotalBalance = useCallback(() => wallets.reduce((s, w) => s + w.balance, 0), [wallets]);
 
   const _monthTxs = useCallback((month: number, year: number) =>
@@ -445,8 +554,13 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       const daysLeft = Math.ceil((due.getTime() - now.getTime()) / 86400000);
       if (daysLeft <= 60) upcoming.push({ id: l.id, name: `Loan — ${l.lender}`, amount: l.remaining, type: "loan", dueDate: l.dueDate, daysLeft: Math.max(0, daysLeft) });
     });
+    receivables.filter((r) => (r.status === "outstanding" || r.status === "partial") && r.dueDate).forEach((r) => {
+      const due = new Date(r.dueDate!);
+      const daysLeft = Math.ceil((due.getTime() - now.getTime()) / 86400000);
+      if (daysLeft <= 30) upcoming.push({ id: r.id, name: `Receivable — ${r.customerName}`, amount: r.outstanding, type: "receivable", dueDate: r.dueDate!, daysLeft: Math.max(0, daysLeft) });
+    });
     return upcoming.sort((a, b) => a.daysLeft - b.daysLeft);
-  }, [recurringPayments, equbs, loans]);
+  }, [recurringPayments, equbs, loans, receivables]);
 
   const getTopCategories = useCallback((limit = 5) => {
     const now = new Date();
@@ -465,6 +579,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   return (
     <DataContext.Provider value={{
       wallets, transactions, equbs, loans, recurringPayments, goals, assets, activityLogs, categories,
+      receivables, calendarEvents,
       addWallet, updateWallet, deleteWallet, getWallet,
       addTransaction, updateTransaction, deleteTransaction,
       addEqub, payEqubRound,
@@ -473,9 +588,12 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       addGoal, updateGoalProgress, deleteGoal,
       addAsset, updateAsset, deleteAsset,
       addCategory, updateCategory, deleteCategory,
+      addReceivable, collectReceivable, writeOffReceivable, deleteReceivable,
+      addCalendarEvent, updateCalendarEvent, deleteCalendarEvent,
       getTotalBalance, getMonthlyIncome, getMonthlyExpense,
       getLastMonthData, getYearToDate,
       getHealthScore, getWeeklyData, getUpcomingPayments, getTopCategories,
+      getEqubEndDate, getOutstandingReceivables,
     }}>
       {children}
     </DataContext.Provider>

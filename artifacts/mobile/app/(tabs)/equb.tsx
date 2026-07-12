@@ -2,6 +2,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import DateFilterBar, { DatePreset, getDateRange, inDateRange } from "@/components/DateFilterBar";
 import { useData, type Equb, type EqubInterval } from "@/contexts/DataContext";
 import { useTheme, type ThemeColors } from "@/contexts/ThemeContext";
+import { formatEthiopianShort } from "@/utils/ethiopianCalendar";
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
@@ -22,8 +23,10 @@ const INTERVALS: { label: string; value: EqubInterval }[] = [
 
 function EqubCard({ equb, onPay }: { equb: Equb; onPay: () => void }) {
   const { c } = useTheme();
+  const { getEqubEndDate } = useData();
   const progress = Math.min(equb.currentRound / equb.members, 1);
   const netPool = (equb.members - 1) * equb.contribution;
+  const endDate = getEqubEndDate(equb);
   return (
     <View style={[styles.equbCard, { borderColor: c.equb + "44" }]}>
       <LinearGradient colors={[c.equb + "22", c.equb + "08"]} style={styles.equbGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
@@ -39,7 +42,7 @@ function EqubCard({ equb, onPay }: { equb: Equb; onPay: () => void }) {
         <View style={[styles.equbStats, { borderTopColor: c.equb + "22" }]}>
           <View><Text style={[styles.statLabel, { color: c.textMuted }]}>Contribution</Text><Text style={[styles.statValue, { color: c.equb }]}>{fmt(equb.contribution)}</Text></View>
           <View><Text style={[styles.statLabel, { color: c.textMuted }]}>Net Pool</Text><Text style={[styles.statValue, { color: c.accent }]}>{fmt(netPool)}</Text></View>
-          <View><Text style={[styles.statLabel, { color: c.textMuted }]}>Since</Text><Text style={[styles.statValue, { color: c.text }]}>{fmtDate(equb.startDate)}</Text></View>
+          <View><Text style={[styles.statLabel, { color: c.textMuted }]}>Ends</Text><Text style={[styles.statValue, { color: c.text, fontSize: 12 }]}>{formatEthiopianShort(endDate)}</Text></View>
         </View>
         <View style={[styles.progressBar, { backgroundColor: c.equb + "22" }]}>
           <View style={[styles.progressFill, { width: `${Math.round(progress * 100)}%` as `${number}%`, backgroundColor: c.equb }]} />
