@@ -6,8 +6,25 @@ import * as Haptics from "expo-haptics";
 import React, { useMemo, useState } from "react";
 import {
   Alert, FlatList, KeyboardAvoidingView, Modal,
-  Platform, Pressable, StyleSheet, Text, TextInput, View,
+  Platform, Pressable, SectionList, StyleSheet, Text, TextInput, View,
 } from "react-native";
+
+type GroupKey = "revenue" | "expense" | "system" | "custom";
+
+const GROUP_DEF: { key: GroupKey; label: string; icon: string; cats: string[] }[] = [
+  {
+    key: "revenue", label: "Revenue", icon: "arrow-down-left",
+    cats: ["Product Sales", "Service Revenue", "Consulting"],
+  },
+  {
+    key: "expense", label: "Expense", icon: "arrow-up-right",
+    cats: ["Salaries", "Rent", "Procurement", "IT & Internet", "Utilities", "Transport", "Marketing", "Insurance", "Security"],
+  },
+  {
+    key: "system", label: "System", icon: "settings",
+    cats: ["Equb", "Loan", "Transfer"],
+  },
+];
 
 export default function CategoriesScreen() {
   const { c } = useTheme();
@@ -46,45 +63,92 @@ export default function CategoriesScreen() {
     setInputValue(name);
   };
 
-  return (
-    <View style={[styles.root, { backgroundColor: c.background }]}>
-      {/* Summary */}
-      <View style={[styles.summaryCard, { backgroundColor: c.card, borderColor: c.border }]}>
-        <Text style={[styles.summaryCount, { color: c.primary }]}>{categories.length}</Text>
-        <Text style={[styles.summaryLabel, { color: c.textSecondary }]}>Categories defined</Text>
-        <Text style={[styles.summaryHint, { color: c.textMuted }]}>Used when creating transactions</Text>
-      </View>
+  const knownCats = new Set(GROUP_DEF.flatMap((g) => g.cats));
+  const customCats = categories.filter((c) => !knownCats.has(c)).sort((a, b) => a.localeCompare(b));
 
-      <FlatList
-        data={[...categories].sort((a, b) => a.localeCompare(b))}
-        keyExtractor={(item) => item}
-        renderItem={({ item }) => (
-          <View style={[styles.item, { backgroundColor: c.card, borderColor: c.border }]}>
-            <View style={[styles.itemIcon, { backgroundColor: c.primaryLight }]}>
-              <Feather name="tag" size={14} color={c.primary} />
-            </View>
-            <Text style={[styles.itemName, { color: c.text }]}>{item}</Text>
-            {canManageCategories() && (
-              <View style={styles.itemActions}>
-                <Pressable
-                  onPress={() => openEdit(item)}
-                  style={[styles.actionBtn, { backgroundColor: c.primaryLight }]}
-                >
-                  <Feather name="edit-2" size={13} color={c.primary} />
-                </Pressable>
-                {isSuperAdmin() && (
-                  <Pressable
-                    onPress={() => handleDelete(item)}
-                    style={[styles.actionBtn, { backgroundColor: c.expenseLight }]}
-                  >
-                    <Feather name="trash-2" size={13} color={c.expense} />
-                  </Pressable>
-                )}
-              </View>
+  const sections = useMemo(() => {
+    const result = GROUP_DEF.map((g) => ({
+      key: g.key,
+      title: g.label,
+      icon: g.icon,
+      data: g.cats.filter((cat) => categories.includes(cat)),
+    })).filter((s) => s.data.length > 0);
+    if (customCats.length > 0) {
+      result.push({ key: "custom" as GroupKey, title: "Custom", icon: "tag", data: customCats });
+    }
+    return result;
+  }, [categories, customCats]);
+
+  const groupColors: Record<GroupKey, { icon: string; bg: string }> = {
+    revenue: { icon: c.income, bg: c.incomeLight },
+    expense: { icon: c.expense, bg: c.expenseLight },
+    system: { icon: c.textSecondary, bg: c.cardElevated },
+    custom: { icon: c.primary, bg: c.primaryLight },
+  };
+
+  const renderItem = ({ item, section }: { item: string; section: typeof sections[number] }) => {
+    const gColor = groupColors[section.key as GroupKey];
+    const isCustom = section.key === "custom";
+    return (
+      <View style={[styles.item, { backgroundColor: c.card, borderColor: c.border }]}>
+        <View style={[styles.itemIcon, { backgroundColor: gColor.bg }]}>
+          <Feather name={section.icon as "tag"} size={13} color={gColor.icon} />
+        </View>
+        <Text style={[styles.itemName, { color: c.text }]}>{item}</Text>
+        {canManageCategories() && (
+          <View style={styles.itemActions}>
+            {isCustom && (
+              <Pressable
+                onPress={() => openEdit(item)}
+                style={[styles.actionBtn, { backgroundColor: c.primaryLight }]}
+              >
+                <Feather name="edit-2" size={12} color={c.primary} />
+              </Pressable>
+            )}
+            {isSuperAdmin() && isCustom && (
+              <Pressable
+                onPress={() => handleDelete(item)}
+                style={[styles.actionBtn, { backgroundColor: c.expenseLight }]}
+              >
+                <Feather name="trash-2" size={12} color={c.expense} />
+              </Pressable>
             )}
           </View>
         )}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 100, gap: 8, paddingTop: 12 }}
+      </View>
+    );
+  };
+
+  const renderSectionHeader = ({ section }: { section: typeof sections[number] }) => {
+    const gColor = groupColors[section.key as GroupKey];
+    return (
+      <View style={[styles.sectionHeader, { backgroundColor: c.background }]}>
+        <View style={[styles.sectionIconBox, { backgroundColor: gColor.bg }]}>
+          <Feather name={section.icon as "tag"} size={13} color={gColor.icon} />
+        </View>
+        <Text style={[styles.sectionTitle, { color: gColor.icon }]}>{section.title}</Text>
+        <View style={[styles.sectionCount, { backgroundColor: gColor.bg }]}>
+          <Text style={[styles.sectionCountText, { color: gColor.icon }]}>{section.data.length}</Text>
+        </View>
+      </View>
+    );
+  };
+
+  return (
+    <View style={[styles.root, { backgroundColor: c.background }]}>
+      <View style={[styles.summaryCard, { backgroundColor: c.card, borderColor: c.border }]}>
+        <Text style={[styles.summaryCount, { color: c.primary }]}>{categories.length}</Text>
+        <Text style={[styles.summaryLabel, { color: c.textSecondary }]}>Categories defined</Text>
+        <Text style={[styles.summaryHint, { color: c.textMuted }]}>Grouped by revenue, expense, system, and custom</Text>
+      </View>
+
+      <SectionList
+        sections={sections}
+        keyExtractor={(item) => item}
+        renderItem={renderItem}
+        renderSectionHeader={renderSectionHeader}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 120, paddingTop: 4 }}
+        stickySectionHeadersEnabled={false}
         showsVerticalScrollIndicator={false}
         ListEmptyComponent={
           <View style={styles.empty}>
@@ -92,9 +156,11 @@ export default function CategoriesScreen() {
             <Text style={[styles.emptyText, { color: c.textMuted }]}>No categories yet</Text>
           </View>
         }
+        SectionSeparatorComponent={() => <View style={{ height: 8 }} />}
+        ItemSeparatorComponent={() => <View style={{ height: 6 }} />}
+        renderSectionFooter={() => <View style={{ height: 4 }} />}
       />
 
-      {/* Add FAB */}
       {canManageCategories() && (
         <Pressable
           style={[styles.fab, { backgroundColor: c.primary }]}
@@ -104,12 +170,12 @@ export default function CategoriesScreen() {
         </Pressable>
       )}
 
-      {/* Add Modal */}
       <Modal visible={showAdd} transparent animationType="fade" onRequestClose={() => setShowAdd(false)}>
         <Pressable style={styles.overlay} onPress={() => setShowAdd(false)} />
         <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.dialog}>
           <View style={[styles.dialogCard, { backgroundColor: c.card }]}>
             <Text style={[styles.dialogTitle, { color: c.text }]}>New Category</Text>
+            <Text style={[styles.dialogSub, { color: c.textMuted }]}>Added to "Custom" group. Can be renamed or deleted.</Text>
             <TextInput
               style={[styles.input, { backgroundColor: c.cardElevated, color: c.text, borderColor: c.border }]}
               value={inputValue}
@@ -131,7 +197,6 @@ export default function CategoriesScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* Edit Modal */}
       <Modal visible={!!editingName} transparent animationType="fade" onRequestClose={() => setEditingName(null)}>
         <Pressable style={styles.overlay} onPress={() => setEditingName(null)} />
         <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.dialog}>
@@ -167,19 +232,24 @@ function makeStyles(c: ThemeColors) {
     summaryCount: { fontSize: 36, fontWeight: "800" as const },
     summaryLabel: { fontSize: 14, fontWeight: "600" as const, marginTop: 4 },
     summaryHint: { fontSize: 12, marginTop: 4 },
-    item: { flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 12, padding: 12, borderWidth: 1 },
-    itemIcon: { width: 32, height: 32, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+    sectionHeader: { flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 16, paddingBottom: 8 },
+    sectionIconBox: { width: 26, height: 26, borderRadius: 8, alignItems: "center", justifyContent: "center" },
+    sectionTitle: { fontSize: 13, fontWeight: "700" as const, letterSpacing: 0.3, flex: 1 },
+    sectionCount: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10 },
+    sectionCountText: { fontSize: 11, fontWeight: "700" as const },
+    item: { flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 12, padding: 12, borderWidth: 1 },
+    itemIcon: { width: 30, height: 30, borderRadius: 9, alignItems: "center", justifyContent: "center" },
     itemName: { flex: 1, fontSize: 14, fontWeight: "500" as const },
-    itemActions: { flexDirection: "row", gap: 8 },
-    actionBtn: { width: 30, height: 30, borderRadius: 8, alignItems: "center", justifyContent: "center" },
+    itemActions: { flexDirection: "row", gap: 6 },
+    actionBtn: { width: 28, height: 28, borderRadius: 8, alignItems: "center", justifyContent: "center" },
     empty: { alignItems: "center", paddingVertical: 60, gap: 12 },
     emptyText: { fontSize: 15 },
     fab: { position: "absolute", right: 20, bottom: 30, width: 54, height: 54, borderRadius: 16, alignItems: "center", justifyContent: "center" },
     overlay: { flex: 1, backgroundColor: "#00000066" },
-    dialog: { position: "absolute", left: 20, right: 20, top: "40%" },
+    dialog: { position: "absolute", left: 20, right: 20, top: "38%" },
     dialogCard: { borderRadius: 20, padding: 24 },
     dialogTitle: { fontSize: 18, fontWeight: "700" as const, marginBottom: 6 },
-    dialogSub: { fontSize: 13, marginBottom: 16 },
+    dialogSub: { fontSize: 13, marginBottom: 4 },
     input: { borderRadius: 12, paddingHorizontal: 14, height: 48, fontSize: 15, borderWidth: 1, marginTop: 12 },
     dialogBtns: { flexDirection: "row", gap: 10, marginTop: 16 },
     dialogBtn: { flex: 1, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 12, borderWidth: 1 },

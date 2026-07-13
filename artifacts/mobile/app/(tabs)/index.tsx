@@ -38,9 +38,9 @@ function getDateStr() {
 }
 
 // ── Sub-components ─────────────────────────────────────────────────────────────
-function KPICard({ label, value, prev, icon, color, light }: {
+function KPICard({ label, value, prev, icon, color, light, hideTrend }: {
   label: string; value: number; prev: number;
-  icon: string; color: string; light: string;
+  icon: string; color: string; light: string; hideTrend?: boolean;
 }) {
   const { c } = useTheme();
   const trend = getTrend(value, prev);
@@ -50,7 +50,7 @@ function KPICard({ label, value, prev, icon, color, light }: {
         <View style={[kpiStyles.iconBox, { backgroundColor: light }]}>
           <Feather name={icon as "trending-up"} size={14} color={color} />
         </View>
-        {prev > 0 && (
+        {!hideTrend && prev > 0 && (
           <View style={[kpiStyles.trendBadge, { backgroundColor: trend.up ? "#22C55E18" : "#EF444418" }]}>
             <Feather name={trend.up ? "arrow-up-right" : "arrow-down-right"} size={10} color={trend.up ? "#22C55E" : "#EF4444"} />
             <Text style={[kpiStyles.trendText, { color: trend.up ? "#22C55E" : "#EF4444" }]}>{trend.pct}%</Text>
@@ -98,7 +98,7 @@ function ObligationRow({ item }: { item: UpcomingPayment }) {
   const { c } = useTheme();
   const urgent = item.daysLeft <= 5;
   const color = urgent ? c.expense : item.daysLeft <= 10 ? c.accent : c.textSecondary;
-  const icons = { equb: "users", loan: "trending-down", recurring: "repeat" };
+  const icons: Record<string, string> = { equb: "users", loan: "trending-down", recurring: "repeat", receivable: "inbox" };
   return (
     <View style={[oblStyles.row, { borderBottomColor: c.border + "55" }]}>
       <View style={[oblStyles.icon, { backgroundColor: color + "22" }]}>
@@ -180,7 +180,7 @@ function NotificationsModal({ visible, onClose }: { visible: boolean; onClose: (
   const urgent = upcoming.filter((u) => u.daysLeft <= 3);
   const soon = upcoming.filter((u) => u.daysLeft > 3 && u.daysLeft <= 14);
   const recentLogs = activityLogs.slice(0, 5);
-  const icons = { equb: "users", loan: "trending-down", recurring: "repeat" } as const;
+  const icons: Record<string, "users" | "trending-down" | "repeat" | "inbox"> = { equb: "users", loan: "trending-down", recurring: "repeat", receivable: "inbox" };
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -299,7 +299,7 @@ export default function DashboardScreen() {
     wallets, transactions,
     getTotalBalance, getMonthlyIncome, getMonthlyExpense,
     getLastMonthData, getYearToDate, getHealthScore,
-    getWeeklyData, getUpcomingPayments, getTopCategories,
+    getWeeklyData, getWeeklyAverageIncome, getUpcomingPayments, getTopCategories,
   } = useData();
 
   const [balanceHidden, setBalanceHidden] = useState(false);
@@ -313,6 +313,7 @@ export default function DashboardScreen() {
   const profit = income - expense;
   const health = getHealthScore();
   const weekly = getWeeklyData();
+  const weeklyAvgIncome = getWeeklyAverageIncome();
   const upcoming = getUpcomingPayments();
   const lastMonth = getLastMonthData();
   const ytd = getYearToDate();
@@ -438,6 +439,9 @@ export default function DashboardScreen() {
           </View>
           <View style={[styles.kpiGrid, { marginTop: 10 }]}>
             <KPICard label="Net Profit" value={profit} prev={lastMonth.income - lastMonth.expense} icon="trending-up" color={profit >= 0 ? c.primary : c.expense} light={profit >= 0 ? c.primaryLight : c.expenseLight} />
+            <KPICard label="Wkly Avg Income" value={weeklyAvgIncome} prev={0} icon="calendar" color={c.accent} light={c.accentLight} hideTrend />
+          </View>
+          <View style={[styles.kpiGrid, { marginTop: 10 }]}>
             <View style={[kpiStyles.card, { flex: 1, backgroundColor: c.card, borderColor: c.border }]}>
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }}>
                 <View style={[kpiStyles.iconBox, { backgroundColor: health >= 70 ? c.incomeLight : health >= 40 ? c.accentLight : c.expenseLight }]}>
@@ -452,6 +456,22 @@ export default function DashboardScreen() {
               <Text style={[kpiStyles.value, { color: health >= 70 ? c.income : health >= 40 ? c.accent : c.expense }]}>{health}<Text style={{ fontSize: 12 }}>/100</Text></Text>
               <Text style={[kpiStyles.label, { color: c.textMuted }]}>Business Health</Text>
             </View>
+            {/* Suggestion card */}
+            {(() => {
+              const margin = income > 0 ? Math.round(((income - expense) / income) * 100) : 0;
+              let suggestion = null;
+              if (income === 0) suggestion = { icon: "plus-circle" as const, color: c.income, bg: c.incomeLight, text: "Record your first income to start tracking profitability." };
+              else if (margin < 10) suggestion = { icon: "alert-triangle" as const, color: c.expense, bg: c.expenseLight, text: `Margin is ${margin}% — expenses are close to revenue. Review your top cost categories.` };
+              else if (expense === 0) suggestion = { icon: "check-circle" as const, color: c.income, bg: c.incomeLight, text: "No expenses this month! Record any costs to get accurate profitability." };
+              else if (margin >= 40) suggestion = { icon: "trending-up" as const, color: c.primary, bg: c.primaryLight, text: `${margin}% margin — great health! Consider reinvesting in growth.` };
+              else suggestion = { icon: "info" as const, color: c.accent, bg: c.accentLight, text: `${margin}% margin this month. Weekly avg: ${fmtCompact(weeklyAvgIncome)}/wk.` };
+              return suggestion ? (
+                <View style={[kpiStyles.card, { flex: 1, backgroundColor: suggestion.bg, borderColor: suggestion.color + "44" }]}>
+                  <Feather name={suggestion.icon} size={16} color={suggestion.color} style={{ marginBottom: 6 }} />
+                  <Text style={{ fontSize: 11, color: suggestion.color, fontWeight: "600" as const, lineHeight: 16 }}>{suggestion.text}</Text>
+                </View>
+              ) : null;
+            })()}
           </View>
         </View>
 

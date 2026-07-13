@@ -110,6 +110,7 @@ export default function CalendarScreen() {
 
   const [showAdd, setShowAdd] = useState(false);
   const [tab, setTab] = useState<"upcoming" | "all">("upcoming");
+  const [typeFilter, setTypeFilter] = useState<string>("all");
 
   const agenda: AgendaItem[] = useMemo(() => {
     const items: AgendaItem[] = [];
@@ -142,7 +143,19 @@ export default function CalendarScreen() {
     return items.sort((a, b) => a.daysLeft - b.daysLeft);
   }, [recurringPayments, loans, equbs, receivables, calendarEvents, c, getEqubEndDate]);
 
-  const displayed = tab === "upcoming" ? agenda.filter((i) => i.daysLeft >= -7 && i.daysLeft <= 90) : agenda;
+  const TYPE_FILTERS = [
+    { value: "all", label: "All" },
+    { value: "custom", label: "Custom" },
+    { value: "recurring", label: "Recurring" },
+    { value: "loan", label: "Loan" },
+    { value: "equb", label: "Equb" },
+    { value: "receivable", label: "Receivable" },
+  ];
+
+  const baseDisplayed = tab === "upcoming" ? agenda.filter((i) => i.daysLeft >= -7 && i.daysLeft <= 90) : agenda;
+  const displayed = typeFilter === "all" ? baseDisplayed : baseDisplayed.filter((i) =>
+    typeFilter === "equb" ? (i.type === "equb" || i.type === "equb_end") : i.type === typeFilter
+  );
 
   const TYPE_ICON: Record<string, string> = { custom: "calendar", recurring: "repeat", loan: "trending-down", equb: "users", equb_end: "flag", receivable: "inbox" };
   const TYPE_LABEL: Record<string, string> = { custom: "Event", recurring: "Recurring", loan: "Loan", equb: "Equb Round", equb_end: "Equb End", receivable: "Receivable" };
@@ -208,6 +221,22 @@ export default function CalendarScreen() {
           </Pressable>
         ))}
       </View>
+
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}
+        style={{ maxHeight: 48, flexShrink: 0 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 8, gap: 8 }}>
+        {TYPE_FILTERS.map((f) => (
+          <Pressable key={f.value} onPress={() => setTypeFilter(f.value)}
+            style={[{ paddingHorizontal: 14, paddingVertical: 6, borderRadius: 20, borderWidth: 1, height: 32, justifyContent: "center" as const },
+              typeFilter === f.value
+                ? { backgroundColor: c.primaryLight, borderColor: c.primary }
+                : { backgroundColor: c.card, borderColor: c.border }]}>
+            <Text style={[{ fontSize: 13 }, typeFilter === f.value ? { color: c.primary, fontWeight: "600" as const } : { color: c.textSecondary }]}>
+              {f.label}
+            </Text>
+          </Pressable>
+        ))}
+      </ScrollView>
 
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 100 + insets.bottom }}>
         {sections.length === 0 && (

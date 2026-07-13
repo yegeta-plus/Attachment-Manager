@@ -19,9 +19,14 @@ export interface Wallet {
   id: string; name: string; type: WalletType;
   balance: number; color: string; icon: string;
 }
+export interface TxSplit {
+  walletId: string;
+  amount: number;
+}
 export interface Transaction {
   id: string; type: TransactionType; amount: number;
   walletId: string; toWalletId?: string;
+  splits?: TxSplit[];
   category: string; reason: string; date: string;
   createdBy: string; editedBy?: string;
 }
@@ -142,8 +147,9 @@ interface DataContextType {
   addTransaction: (tx: Omit<Transaction, "id">) => boolean;
   updateTransaction: (id: string, updates: Partial<Omit<Transaction, "id">>) => void;
   deleteTransaction: (id: string) => void;
+  getWeeklyAverageIncome: () => number;
   addEqub: (e: Omit<Equb, "id" | "payments" | "currentRound">) => void;
-  payEqubRound: (equbId: string, walletId: string, won: boolean, payoutWalletId?: string, userName?: string) => boolean;
+  payEqubRound: (equbId: string, walletId: string, won: boolean, payoutWalletId?: string, userName?: string, payDate?: string, splits?: TxSplit[]) => boolean;
   addLoan: (l: Omit<Loan, "id" | "remaining" | "payments">) => void;
   payLoan: (loanId: string, amount: number, walletId: string, userName?: string) => boolean;
   addRecurring: (r: Omit<RecurringPayment, "id">) => void;
@@ -290,18 +296,41 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     setWallets((prev) => { const next = prev.filter((x) => x.id !== id); persist(KEYS.wallets, next); return next; });
   }, [persist]);
 
+  const isOutgoing = (type: TransactionType) =>
+    type === "expense" || type === "transfer" || type === "equb_payment" || type === "loan_payment" || type === "recurring";
+
   const addTransaction = useCallback((tx: Omit<Transaction, "id">): boolean => {
+    const out = isOutgoing(tx.type);
+    if (tx.splits && tx.splits.length > 0) {
+      for (const s of tx.splits) {
+        const w = wallets.find((x) => x.id === s.walletId);
+        if (!w) return false;
+        if (out && w.balance < s.amount) return false;
+      }
+      const totalAmt = tx.splits.reduce((a, s) => a + s.amount, 0);
+      const newTx: Transaction = { ...tx, id: genId(), amount: totalAmt, walletId: tx.splits[0].walletId };
+      setTransactions((prev) => { const next = [newTx, ...prev]; persist(KEYS.transactions, next); return next; });
+      setWallets((prev) => {
+        const next = prev.map((w) => {
+          const s = tx.splits!.find((x) => x.walletId === w.id);
+          if (!s) return w;
+          return { ...w, balance: w.balance + (out ? -s.amount : s.amount) };
+        });
+        persist(KEYS.wallets, next); return next;
+      });
+      addLog({ actor: tx.createdBy, actorRole: "User", action: "created", entityType: "Transaction", entityName: tx.category, description: `Split ${tx.type} of ETB ${totalAmt.toLocaleString()} — ${tx.reason}`, timestamp: today(), branch: "Main Branch" });
+      return true;
+    }
     const sourceWallet = wallets.find((w) => w.id === tx.walletId);
     if (!sourceWallet) return false;
-    const isOut = tx.type === "expense" || tx.type === "transfer" || tx.type === "equb_payment" || tx.type === "loan_payment" || tx.type === "recurring";
-    if (isOut && sourceWallet.balance < tx.amount) return false;
+    if (out && sourceWallet.balance < tx.amount) return false;
     const newTx: Transaction = { ...tx, id: genId() };
     setTransactions((prev) => { const next = [newTx, ...prev]; persist(KEYS.transactions, next); return next; });
     setWallets((prev) => {
       const next = prev.map((w) => {
         if (w.id === tx.walletId) {
           if (tx.type === "transfer") return { ...w, balance: w.balance - tx.amount };
-          return { ...w, balance: w.balance + (isOut ? -tx.amount : tx.amount) };
+          return { ...w, balance: w.balance + (out ? -tx.amount : tx.amount) };
         }
         if (tx.toWalletId && w.id === tx.toWalletId && tx.type === "transfer") return { ...w, balance: w.balance + tx.amount };
         return w;
@@ -325,15 +354,24 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     if (!tx) return;
     setTransactions((prev) => { const next = prev.filter((t) => t.id !== id); persist(KEYS.transactions, next); return next; });
     setWallets((prev) => {
-      const isOut = tx.type === "expense" || tx.type === "equb_payment" || tx.type === "loan_payment" || tx.type === "recurring";
-      const next = prev.map((w) => {
-        if (w.id === tx.walletId) {
-          if (tx.type === "transfer") return { ...w, balance: w.balance + tx.amount };
-          return { ...w, balance: w.balance + (isOut ? tx.amount : -tx.amount) };
-        }
-        if (tx.toWalletId && w.id === tx.toWalletId && tx.type === "transfer") return { ...w, balance: w.balance - tx.amount };
-        return w;
-      });
+      const out = isOutgoing(tx.type);
+      let next = [...prev];
+      if (tx.splits && tx.splits.length > 0) {
+        next = next.map((w) => {
+          const s = tx.splits!.find((x) => x.walletId === w.id);
+          if (!s) return w;
+          return { ...w, balance: w.balance + (out ? s.amount : -s.amount) };
+        });
+      } else {
+        next = next.map((w) => {
+          if (w.id === tx.walletId) {
+            if (tx.type === "transfer") return { ...w, balance: w.balance + tx.amount };
+            return { ...w, balance: w.balance + (out ? tx.amount : -tx.amount) };
+          }
+          if (tx.toWalletId && w.id === tx.toWalletId && tx.type === "transfer") return { ...w, balance: w.balance - tx.amount };
+          return w;
+        });
+      }
       persist(KEYS.wallets, next); return next;
     });
     addLog({ actor: "User", actorRole: "Admin", action: "deleted", entityType: "Transaction", entityName: tx.category, description: `Deleted ${tx.type} of ETB ${tx.amount.toLocaleString()}`, timestamp: today(), branch: "Main Branch" });
@@ -345,14 +383,26 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     addLog({ actor: "User", actorRole: "Admin", action: "created", entityType: "Equb", entityName: e.name, description: `Created Equb "${e.name}" — ${e.members} members`, timestamp: today(), branch: "Main Branch" });
   }, [persist, addLog]);
 
-  const payEqubRound = useCallback((equbId: string, walletId: string, won: boolean, payoutWalletId?: string, userName = "User"): boolean => {
+  const payEqubRound = useCallback((equbId: string, walletId: string, won: boolean, payoutWalletId?: string, userName = "User", payDate?: string, splits?: TxSplit[]): boolean => {
     const equb = equbs.find((e) => e.id === equbId);
-    const wallet = wallets.find((w) => w.id === walletId);
-    if (!equb || !wallet || wallet.balance < equb.contribution) return false;
+    if (!equb) return false;
+    const txDate = payDate ?? today();
+    if (splits && splits.length > 0) {
+      const totalSplit = splits.reduce((s, x) => s + x.amount, 0);
+      if (Math.abs(totalSplit - equb.contribution) > 0.01) return false;
+      for (const s of splits) {
+        const w = wallets.find((x) => x.id === s.walletId);
+        if (!w || w.balance < s.amount) return false;
+      }
+      addTransaction({ type: "equb_payment", amount: equb.contribution, walletId: splits[0].walletId, splits, category: "Equb", reason: `${equb.name} — Round ${equb.currentRound}`, date: txDate, createdBy: userName });
+    } else {
+      const wallet = wallets.find((w) => w.id === walletId);
+      if (!wallet || wallet.balance < equb.contribution) return false;
+      addTransaction({ type: "equb_payment", amount: equb.contribution, walletId, category: "Equb", reason: `${equb.name} — Round ${equb.currentRound}`, date: txDate, createdBy: userName });
+    }
     const netPool = (equb.members - 1) * equb.contribution;
-    addTransaction({ type: "equb_payment", amount: equb.contribution, walletId, category: "Equb", reason: `${equb.name} — Round ${equb.currentRound}`, date: today(), createdBy: userName });
-    if (won && payoutWalletId) addTransaction({ type: "equb_payout", amount: netPool, walletId: payoutWalletId, category: "Equb", reason: `${equb.name} — Payout Round ${equb.currentRound}`, date: today(), createdBy: userName });
-    const payment: EqubPayment = { id: genId(), round: equb.currentRound, walletId, date: today(), won, payoutWalletId };
+    if (won && payoutWalletId) addTransaction({ type: "equb_payout", amount: netPool, walletId: payoutWalletId, category: "Equb", reason: `${equb.name} — Payout Round ${equb.currentRound}`, date: txDate, createdBy: userName });
+    const payment: EqubPayment = { id: genId(), round: equb.currentRound, walletId: splits?.[0]?.walletId ?? walletId, date: txDate, won, payoutWalletId };
     setEqubs((prev) => { const next = prev.map((e) => e.id === equbId ? { ...e, currentRound: e.currentRound + 1, payments: [...e.payments, payment] } : e); persist(KEYS.equbs, next); return next; });
     addLog({ actor: userName, actorRole: "Admin", action: "paid", entityType: "Equb", entityName: equb.name, description: `Round ${equb.currentRound} paid${won ? " — WON" : ""}`, timestamp: today(), branch: "Main Branch" });
     return true;
@@ -568,6 +618,14 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     return Math.max(0, Math.min(100, Math.round((profitRatio * 0.65 + balanceScore * 0.35) * 100)));
   }, [getMonthlyIncome, getMonthlyExpense, getTotalBalance]);
 
+  const getWeeklyAverageIncome = useCallback(() => {
+    const now = new Date();
+    const income = _monthTxs(now.getMonth(), now.getFullYear())
+      .filter((t) => t.type === "income")
+      .reduce((s, t) => s + t.amount, 0);
+    return Math.round(income / 4.3);
+  }, [_monthTxs]);
+
   const getWeeklyData = useCallback(() => {
     const labels: string[] = [];
     const income: number[] = [];
@@ -642,7 +700,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       addCalendarEvent, updateCalendarEvent, deleteCalendarEvent,
       getTotalBalance, getMonthlyIncome, getMonthlyExpense,
       getLastMonthData, getYearToDate,
-      getHealthScore, getWeeklyData, getUpcomingPayments, getTopCategories,
+      getHealthScore, getWeeklyData, getWeeklyAverageIncome, getUpcomingPayments, getTopCategories,
       getEqubEndDate, getOutstandingReceivables,
     }}>
       {children}
