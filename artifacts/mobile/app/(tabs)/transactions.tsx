@@ -8,7 +8,8 @@ import { formatEthiopianShort } from "@/utils/ethiopianCalendar";
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
-import React, { useMemo, useState } from "react";
+import { useLocalSearchParams } from "expo-router";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Alert, FlatList, KeyboardAvoidingView, Modal, Platform,
   Pressable, ScrollView, SectionList, StyleSheet, Text, TextInput, View,
@@ -301,14 +302,19 @@ function DetailRow({ icon, label, value, c }: { icon: "file-text" | "briefcase" 
   );
 }
 
-function AddTransactionModal({ visible, onClose, onAdded }: {
-  visible: boolean; onClose: () => void; onAdded: () => void;
+function AddTransactionModal({ visible, onClose, onAdded, initialType }: {
+  visible: boolean; onClose: () => void; onAdded: () => void; initialType?: TransactionType;
 }) {
   const { c } = useTheme();
   const styles = useMemo(() => makeStyles(c), [c]);
   const { wallets, addTransaction, categories } = useData();
   const { user } = useAuth();
-  const [type, setType] = useState<TransactionType>("income");
+  const [type, setType] = useState<TransactionType>(initialType ?? "income");
+
+  useEffect(() => {
+    if (visible && initialType) setType(initialType);
+  }, [visible, initialType]);
+
   const [amount, setAmount] = useState("");
   const [walletId, setWalletId] = useState(wallets[0]?.id ?? "");
   const [toWalletId, setToWalletId] = useState(wallets[1]?.id ?? "");
@@ -521,13 +527,23 @@ export default function TransactionsScreen() {
   const { transactions, wallets, deleteTransaction } = useData();
   const { canDelete, canEdit, canManageFinancials } = useAuth();
   const { showToast, ToastEl } = useToast();
+  const params = useLocalSearchParams<{ openAdd?: string }>();
   const [typeFilter, setTypeFilter] = useState<FilterType>("all");
   const [datePreset, setDatePreset] = useState<DatePreset>("all");
   const [search, setSearch] = useState("");
   const [showAdd, setShowAdd] = useState(false);
+  const [addInitialType, setAddInitialType] = useState<TransactionType>("income");
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const topPad = Platform.OS === "web" ? 67 : insets.top;
+
+  useEffect(() => {
+    const t = params.openAdd;
+    if (t === "income" || t === "expense" || t === "transfer") {
+      setAddInitialType(t);
+      setShowAdd(true);
+    }
+  }, [params.openAdd]);
 
   const dateRange = useMemo(() => getDateRange(datePreset), [datePreset]);
 
@@ -649,16 +665,41 @@ export default function TransactionsScreen() {
 
       <DateFilterBar selected={datePreset} onChange={setDatePreset} resultCount={filtered.length} />
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxHeight: 52 }} contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 8, gap: 8 }}>
-        {FILTER_OPTS.map((t) => (
-          <Pressable key={t.value} onPress={() => setTypeFilter(t.value)}
-            style={[styles.filterChip, { backgroundColor: c.card, borderColor: c.border },
-              typeFilter === t.value && { backgroundColor: c.primaryLight, borderColor: c.primary }]}>
-            <Text style={[styles.filterChipText, { color: c.textSecondary }, typeFilter === t.value && { color: c.primary, fontWeight: "600" }]}>
-              {t.label}
-            </Text>
-          </Pressable>
-        ))}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={[styles.filterRow, { backgroundColor: c.background }]}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 10, gap: 8 }}
+      >
+        {FILTER_OPTS.map((t) => {
+          const active = typeFilter === t.value;
+          const chipColor =
+            t.value === "income" ? c.income :
+            t.value === "expense" ? c.expense :
+            t.value === "transfer" ? c.transfer :
+            t.value === "equb" ? c.equb :
+            t.value === "loan" ? c.loan :
+            c.primary;
+          return (
+            <Pressable
+              key={t.value}
+              onPress={() => setTypeFilter(t.value)}
+              style={[
+                styles.filterChip,
+                { backgroundColor: c.card, borderColor: c.border },
+                active && { backgroundColor: chipColor + "22", borderColor: chipColor },
+              ]}
+            >
+              <Text style={[
+                styles.filterChipText,
+                { color: c.text },
+                active && { color: chipColor, fontWeight: "700" as const },
+              ]}>
+                {t.label}
+              </Text>
+            </Pressable>
+          );
+        })}
       </ScrollView>
 
       <SectionList
@@ -697,6 +738,7 @@ export default function TransactionsScreen() {
         visible={showAdd}
         onClose={() => setShowAdd(false)}
         onAdded={() => showToast("Transaction added")}
+        initialType={addInitialType}
       />
       <TxDetailModal
         visible={!!selectedTx}
@@ -730,8 +772,9 @@ function makeStyles(c: ThemeColors) {
     summaryDiv: { width: 1, height: 32, marginHorizontal: 8 },
     searchBar: { flexDirection: "row", alignItems: "center", gap: 10, marginHorizontal: 16, borderRadius: 12, paddingHorizontal: 14, height: 44, marginBottom: 4, borderWidth: 1 },
     searchInput: { flex: 1, fontSize: 14 },
-    filterChip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20, borderWidth: 1, height: 36, justifyContent: "center" as const },
-    filterChipText: { fontSize: 13 },
+    filterRow: { flexGrow: 0, flexShrink: 0 },
+    filterChip: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, borderWidth: 1.5, height: 38, justifyContent: "center" as const },
+    filterChipText: { fontSize: 13, fontWeight: "500" as const },
     dateHeader: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 10 },
     dateHeaderText: { fontSize: 12, fontWeight: "600" as const, letterSpacing: 0.3 },
     dateHeaderLine: { flex: 1, height: 1 },

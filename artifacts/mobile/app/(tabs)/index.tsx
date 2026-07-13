@@ -330,10 +330,10 @@ export default function DashboardScreen() {
     ? ["#0D2A42", "#0A1A2B", "#070F1C"]
     : ["#E8F8F5", "#EBF4FE", "#F5F7FF"];
 
-  const QUICK_ACTIONS = [
-    { icon: "plus-circle", label: "Income", route: "/(tabs)/transactions", color: c.income },
-    { icon: "minus-circle", label: "Expense", route: "/(tabs)/transactions", color: c.expense },
-    { icon: "repeat", label: "Transfer", route: "/(tabs)/wallets", color: c.transfer },
+  const QUICK_ACTIONS: { icon: string; label: string; route: string; params?: Record<string, string>; color: string }[] = [
+    { icon: "plus-circle", label: "Income", route: "/(tabs)/transactions", params: { openAdd: "income" }, color: c.income },
+    { icon: "minus-circle", label: "Expense", route: "/(tabs)/transactions", params: { openAdd: "expense" }, color: c.expense },
+    { icon: "repeat", label: "Transfer", route: "/(tabs)/transactions", params: { openAdd: "transfer" }, color: c.transfer },
     { icon: "users", label: "Equb", route: "/(tabs)/equb", color: c.equb },
     { icon: "trending-down", label: "Loan", route: "/more/loans", color: c.loan },
     { icon: "bar-chart-2", label: "Report", route: "/more/reports", color: c.accent },
@@ -563,7 +563,14 @@ export default function DashboardScreen() {
             {QUICK_ACTIONS.map((a) => (
               <Pressable key={a.label}
                 style={({ pressed }) => [styles.quickItem, pressed && { opacity: 0.7, transform: [{ scale: 0.94 }] }]}
-                onPress={() => { Haptics.selectionAsync(); router.push(a.route as never); }}>
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  if (a.params) {
+                    router.push({ pathname: a.route as never, params: a.params });
+                  } else {
+                    router.push(a.route as never);
+                  }
+                }}>
                 <View style={[styles.quickIcon, { backgroundColor: a.color + "22" }]}>
                   <Feather name={a.icon as "plus-circle"} size={18} color={a.color} />
                 </View>
