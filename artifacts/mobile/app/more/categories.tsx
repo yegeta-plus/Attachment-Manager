@@ -1,17 +1,20 @@
 import { useAuth } from "@/contexts/AuthContext";
+import { useToast } from "@/components/Toast";
 import { useData } from "@/contexts/DataContext";
 import { useTheme, type ThemeColors } from "@/contexts/ThemeContext";
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import React, { useMemo, useState } from "react";
 import {
-  Alert, FlatList, KeyboardAvoidingView, Modal,
+  Alert, KeyboardAvoidingView, Modal,
   Platform, Pressable, SectionList, StyleSheet, Text, TextInput, View,
 } from "react-native";
 
 type GroupKey = "revenue" | "expense" | "system" | "custom";
 
-const GROUP_DEF: { key: GroupKey; label: string; icon: string; cats: string[] }[] = [
+const SYSTEM_CATS = new Set(["Equb", "Loan", "Transfer"]);
+
+const GROUP_DEF: { key: GroupKey; label: string; icon: "arrow-down-left" | "arrow-up-right" | "settings" | "tag"; cats: string[] }[] = [
   {
     key: "revenue", label: "Revenue", icon: "arrow-down-left",
     cats: ["Product Sales", "Service Revenue", "Consulting"],
@@ -26,11 +29,15 @@ const GROUP_DEF: { key: GroupKey; label: string; icon: string; cats: string[] }[
   },
 ];
 
+const KNOWN_CATS = new Set(GROUP_DEF.flatMap((g) => g.cats));
+
 export default function CategoriesScreen() {
   const { c } = useTheme();
   const styles = useMemo(() => makeStyles(c), [c]);
   const { categories, addCategory, updateCategory, deleteCategory } = useData();
   const { canManageCategories, isSuperAdmin } = useAuth();
+  const { showToast, ToastEl } = useToast();
+
   const [showAdd, setShowAdd] = useState(false);
   const [editingName, setEditingName] = useState<string | null>(null);
   const [inputValue, setInputValue] = useState("");
@@ -40,22 +47,35 @@ export default function CategoriesScreen() {
     const ok = addCategory(inputValue.trim());
     if (!ok) { Alert.alert("Duplicate", "This category already exists."); return; }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    showToast("Category added");
     setInputValue(""); setShowAdd(false);
   };
 
   const handleEdit = () => {
     if (!editingName || !inputValue.trim()) return;
+    if (inputValue.trim() === editingName) { setEditingName(null); return; }
     updateCategory(editingName, inputValue.trim());
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    showToast(`Renamed to "${inputValue.trim()}"`);
     setInputValue(""); setEditingName(null);
   };
 
   const handleDelete = (name: string) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    Alert.alert("Delete Category", `Remove "${name}"?\n\nTransactions using it will keep the name.`, [
-      { text: "Cancel", style: "cancel" },
-      { text: "Delete", style: "destructive", onPress: () => { deleteCategory(name); } },
-    ]);
+    Alert.alert(
+      "Delete Category",
+      `Remove "${name}"?\n\nTransactions using it will keep the name.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete", style: "destructive",
+          onPress: () => {
+            deleteCategory(name);
+            showToast(`"${name}" deleted`, "error");
+          },
+        },
+      ]
+    );
   };
 
   const openEdit = (name: string) => {
@@ -63,8 +83,7 @@ export default function CategoriesScreen() {
     setInputValue(name);
   };
 
-  const knownCats = new Set(GROUP_DEF.flatMap((g) => g.cats));
-  const customCats = categories.filter((c) => !knownCats.has(c)).sort((a, b) => a.localeCompare(b));
+  const customCats = categories.filter((c) => !KNOWN_CATS.has(c)).sort((a, b) => a.localeCompare(b));
 
   const sections = useMemo(() => {
     const result = GROUP_DEF.map((g) => ({
@@ -72,9 +91,10 @@ export default function CategoriesScreen() {
       title: g.label,
       icon: g.icon,
       data: g.cats.filter((cat) => categories.includes(cat)),
+      editable: g.key !== "system",
     })).filter((s) => s.data.length > 0);
     if (customCats.length > 0) {
-      result.push({ key: "custom" as GroupKey, title: "Custom", icon: "tag", data: customCats });
+      result.push({ key: "custom" as GroupKey, title: "Custom", icon: "tag" as const, data: customCats, editable: true });
     }
     return result;
   }, [categories, customCats]);
@@ -88,16 +108,23 @@ export default function CategoriesScreen() {
 
   const renderItem = ({ item, section }: { item: string; section: typeof sections[number] }) => {
     const gColor = groupColors[section.key as GroupKey];
-    const isCustom = section.key === "custom";
+    const isSystem = SYSTEM_CATS.has(item);
+    const canEdit = canManageCategories() && section.editable && !isSystem;
+    const canDel = isSuperAdmin() && section.editable && !isSystem;
     return (
       <View style={[styles.item, { backgroundColor: c.card, borderColor: c.border }]}>
         <View style={[styles.itemIcon, { backgroundColor: gColor.bg }]}>
-          <Feather name={section.icon as "tag"} size={13} color={gColor.icon} />
+          <Feather name={section.icon} size={13} color={gColor.icon} />
         </View>
         <Text style={[styles.itemName, { color: c.text }]}>{item}</Text>
-        {canManageCategories() && (
+        {isSystem && (
+          <View style={[styles.lockBadge, { backgroundColor: c.cardElevated }]}>
+            <Feather name="lock" size={10} color={c.textMuted} />
+          </View>
+        )}
+        {(canEdit || canDel) && (
           <View style={styles.itemActions}>
-            {isCustom && (
+            {canEdit && (
               <Pressable
                 onPress={() => openEdit(item)}
                 style={[styles.actionBtn, { backgroundColor: c.primaryLight }]}
@@ -105,7 +132,7 @@ export default function CategoriesScreen() {
                 <Feather name="edit-2" size={12} color={c.primary} />
               </Pressable>
             )}
-            {isSuperAdmin() && isCustom && (
+            {canDel && (
               <Pressable
                 onPress={() => handleDelete(item)}
                 style={[styles.actionBtn, { backgroundColor: c.expenseLight }]}
@@ -124,22 +151,44 @@ export default function CategoriesScreen() {
     return (
       <View style={[styles.sectionHeader, { backgroundColor: c.background }]}>
         <View style={[styles.sectionIconBox, { backgroundColor: gColor.bg }]}>
-          <Feather name={section.icon as "tag"} size={13} color={gColor.icon} />
+          <Feather name={section.icon} size={13} color={gColor.icon} />
         </View>
         <Text style={[styles.sectionTitle, { color: gColor.icon }]}>{section.title}</Text>
         <View style={[styles.sectionCount, { backgroundColor: gColor.bg }]}>
           <Text style={[styles.sectionCountText, { color: gColor.icon }]}>{section.data.length}</Text>
         </View>
+        {section.key === "system" && (
+          <Text style={[styles.systemNote, { color: c.textMuted }]}>read-only</Text>
+        )}
       </View>
     );
   };
 
   return (
     <View style={[styles.root, { backgroundColor: c.background }]}>
+      {ToastEl}
       <View style={[styles.summaryCard, { backgroundColor: c.card, borderColor: c.border }]}>
-        <Text style={[styles.summaryCount, { color: c.primary }]}>{categories.length}</Text>
-        <Text style={[styles.summaryLabel, { color: c.textSecondary }]}>Categories defined</Text>
-        <Text style={[styles.summaryHint, { color: c.textMuted }]}>Grouped by revenue, expense, system, and custom</Text>
+        <View style={styles.summaryRow}>
+          <View style={{ flex: 1, alignItems: "center" }}>
+            <Text style={[styles.summaryNum, { color: c.primary }]}>{categories.length}</Text>
+            <Text style={[styles.summaryLabel, { color: c.textMuted }]}>Total</Text>
+          </View>
+          <View style={[styles.summaryDiv, { backgroundColor: c.border }]} />
+          <View style={{ flex: 1, alignItems: "center" }}>
+            <Text style={[styles.summaryNum, { color: c.income }]}>{sections.find((s) => s.key === "revenue")?.data.length ?? 0}</Text>
+            <Text style={[styles.summaryLabel, { color: c.textMuted }]}>Revenue</Text>
+          </View>
+          <View style={[styles.summaryDiv, { backgroundColor: c.border }]} />
+          <View style={{ flex: 1, alignItems: "center" }}>
+            <Text style={[styles.summaryNum, { color: c.expense }]}>{sections.find((s) => s.key === "expense")?.data.length ?? 0}</Text>
+            <Text style={[styles.summaryLabel, { color: c.textMuted }]}>Expense</Text>
+          </View>
+          <View style={[styles.summaryDiv, { backgroundColor: c.border }]} />
+          <View style={{ flex: 1, alignItems: "center" }}>
+            <Text style={[styles.summaryNum, { color: c.primary }]}>{customCats.length}</Text>
+            <Text style={[styles.summaryLabel, { color: c.textMuted }]}>Custom</Text>
+          </View>
+        </View>
       </View>
 
       <SectionList
@@ -174,8 +223,15 @@ export default function CategoriesScreen() {
         <Pressable style={styles.overlay} onPress={() => setShowAdd(false)} />
         <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.dialog}>
           <View style={[styles.dialogCard, { backgroundColor: c.card }]}>
-            <Text style={[styles.dialogTitle, { color: c.text }]}>New Category</Text>
-            <Text style={[styles.dialogSub, { color: c.textMuted }]}>Added to "Custom" group. Can be renamed or deleted.</Text>
+            <View style={styles.dialogHeader}>
+              <View style={[styles.dialogIconBox, { backgroundColor: c.primaryLight }]}>
+                <Feather name="tag" size={16} color={c.primary} />
+              </View>
+              <View>
+                <Text style={[styles.dialogTitle, { color: c.text }]}>New Category</Text>
+                <Text style={[styles.dialogSub, { color: c.textMuted }]}>Added to Custom group</Text>
+              </View>
+            </View>
             <TextInput
               style={[styles.input, { backgroundColor: c.cardElevated, color: c.text, borderColor: c.border }]}
               value={inputValue}
@@ -201,8 +257,15 @@ export default function CategoriesScreen() {
         <Pressable style={styles.overlay} onPress={() => setEditingName(null)} />
         <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.dialog}>
           <View style={[styles.dialogCard, { backgroundColor: c.card }]}>
-            <Text style={[styles.dialogTitle, { color: c.text }]}>Rename Category</Text>
-            <Text style={[styles.dialogSub, { color: c.textMuted }]}>All transactions using "{editingName}" will be updated.</Text>
+            <View style={styles.dialogHeader}>
+              <View style={[styles.dialogIconBox, { backgroundColor: c.primaryLight }]}>
+                <Feather name="edit-2" size={16} color={c.primary} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.dialogTitle, { color: c.text }]}>Rename Category</Text>
+                <Text style={[styles.dialogSub, { color: c.textMuted }]} numberOfLines={1}>"{editingName}"</Text>
+              </View>
+            </View>
             <TextInput
               style={[styles.input, { backgroundColor: c.cardElevated, color: c.text, borderColor: c.border }]}
               value={inputValue}
@@ -228,30 +291,35 @@ export default function CategoriesScreen() {
 function makeStyles(c: ThemeColors) {
   return StyleSheet.create({
     root: { flex: 1 },
-    summaryCard: { marginHorizontal: 16, marginTop: 12, marginBottom: 4, borderRadius: 16, padding: 16, borderWidth: 1, alignItems: "center" },
-    summaryCount: { fontSize: 36, fontWeight: "800" as const },
-    summaryLabel: { fontSize: 14, fontWeight: "600" as const, marginTop: 4 },
-    summaryHint: { fontSize: 12, marginTop: 4 },
+    summaryCard: { marginHorizontal: 16, marginTop: 12, marginBottom: 4, borderRadius: 16, padding: 16, borderWidth: 1 },
+    summaryRow: { flexDirection: "row", alignItems: "center" },
+    summaryDiv: { width: 1, height: 36, marginHorizontal: 4 },
+    summaryNum: { fontSize: 22, fontWeight: "800" as const },
+    summaryLabel: { fontSize: 11, marginTop: 2 },
     sectionHeader: { flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 16, paddingBottom: 8 },
     sectionIconBox: { width: 26, height: 26, borderRadius: 8, alignItems: "center", justifyContent: "center" },
     sectionTitle: { fontSize: 13, fontWeight: "700" as const, letterSpacing: 0.3, flex: 1 },
     sectionCount: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10 },
     sectionCountText: { fontSize: 11, fontWeight: "700" as const },
+    systemNote: { fontSize: 11 },
     item: { flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 12, padding: 12, borderWidth: 1 },
     itemIcon: { width: 30, height: 30, borderRadius: 9, alignItems: "center", justifyContent: "center" },
     itemName: { flex: 1, fontSize: 14, fontWeight: "500" as const },
+    lockBadge: { width: 22, height: 22, borderRadius: 6, alignItems: "center", justifyContent: "center" },
     itemActions: { flexDirection: "row", gap: 6 },
     actionBtn: { width: 28, height: 28, borderRadius: 8, alignItems: "center", justifyContent: "center" },
     empty: { alignItems: "center", paddingVertical: 60, gap: 12 },
     emptyText: { fontSize: 15 },
     fab: { position: "absolute", right: 20, bottom: 30, width: 54, height: 54, borderRadius: 16, alignItems: "center", justifyContent: "center" },
     overlay: { flex: 1, backgroundColor: "#00000066" },
-    dialog: { position: "absolute", left: 20, right: 20, top: "38%" },
-    dialogCard: { borderRadius: 20, padding: 24 },
-    dialogTitle: { fontSize: 18, fontWeight: "700" as const, marginBottom: 6 },
-    dialogSub: { fontSize: 13, marginBottom: 4 },
-    input: { borderRadius: 12, paddingHorizontal: 14, height: 48, fontSize: 15, borderWidth: 1, marginTop: 12 },
-    dialogBtns: { flexDirection: "row", gap: 10, marginTop: 16 },
+    dialog: { position: "absolute", left: 20, right: 20, top: "35%" },
+    dialogCard: { borderRadius: 20, padding: 20 },
+    dialogHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 16 },
+    dialogIconBox: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+    dialogTitle: { fontSize: 17, fontWeight: "700" as const },
+    dialogSub: { fontSize: 12, marginTop: 2 },
+    input: { borderRadius: 12, paddingHorizontal: 14, height: 48, fontSize: 15, borderWidth: 1, marginBottom: 16 },
+    dialogBtns: { flexDirection: "row", gap: 10 },
     dialogBtn: { flex: 1, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 12, borderWidth: 1 },
     dialogBtnText: { fontSize: 15, fontWeight: "600" as const },
   });
