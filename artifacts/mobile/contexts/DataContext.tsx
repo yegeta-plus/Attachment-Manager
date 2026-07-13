@@ -151,7 +151,7 @@ interface DataContextType {
   addEqub: (e: Omit<Equb, "id" | "payments" | "currentRound">) => void;
   payEqubRound: (equbId: string, walletId: string, won: boolean, payoutWalletId?: string, userName?: string, payDate?: string, splits?: TxSplit[]) => boolean;
   addLoan: (l: Omit<Loan, "id" | "remaining" | "payments">) => void;
-  payLoan: (loanId: string, amount: number, walletId: string, userName?: string) => boolean;
+  payLoan: (loanId: string, amount: number, walletId: string, userName?: string, payDate?: string, splits?: TxSplit[]) => boolean;
   addRecurring: (r: Omit<RecurringPayment, "id">) => void;
   deleteRecurring: (id: string) => void;
   addGoal: (g: Omit<Goal, "id">) => void;
@@ -415,12 +415,24 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     addLog({ actor: "User", actorRole: "Admin", action: "created", entityType: "Loan", entityName: `Loan from ${l.lender}`, description: `ETB ${l.amount.toLocaleString()} from ${l.lender}`, timestamp: today(), branch: "Main Branch" });
   }, [persist, addLog, addTransaction]);
 
-  const payLoan = useCallback((loanId: string, amount: number, walletId: string, userName = "User"): boolean => {
+  const payLoan = useCallback((loanId: string, amount: number, walletId: string, userName = "User", payDate?: string, splits?: TxSplit[]): boolean => {
     const loan = loans.find((l) => l.id === loanId);
-    const wallet = wallets.find((w) => w.id === walletId);
-    if (!loan || !wallet || wallet.balance < amount) return false;
-    addTransaction({ type: "loan_payment", amount, walletId, category: "Loan", reason: `Repayment — ${loan.lender}`, date: today(), createdBy: userName });
-    const payment: LoanPayment = { id: genId(), amount, date: today(), walletId };
+    if (!loan) return false;
+    const txDate = payDate ?? today();
+    if (splits && splits.length > 0) {
+      const splitTotal = splits.reduce((s, x) => s + x.amount, 0);
+      if (Math.abs(splitTotal - amount) > 0.01) return false;
+      for (const s of splits) {
+        const w = wallets.find((x) => x.id === s.walletId);
+        if (!w || w.balance < s.amount) return false;
+      }
+      addTransaction({ type: "loan_payment", amount, walletId: splits[0].walletId, splits, category: "Loan", reason: `Repayment — ${loan.lender}`, date: txDate, createdBy: userName });
+    } else {
+      const wallet = wallets.find((w) => w.id === walletId);
+      if (!wallet || wallet.balance < amount) return false;
+      addTransaction({ type: "loan_payment", amount, walletId, category: "Loan", reason: `Repayment — ${loan.lender}`, date: txDate, createdBy: userName });
+    }
+    const payment: LoanPayment = { id: genId(), amount, date: txDate, walletId: splits?.[0]?.walletId ?? walletId };
     setLoans((prev) => { const next = prev.map((l) => { if (l.id !== loanId) return l; const r = Math.max(0, l.remaining - amount); return { ...l, remaining: r, payments: [...l.payments, payment], active: r > 0 }; }); persist(KEYS.loans, next); return next; });
     addLog({ actor: userName, actorRole: "Admin", action: "paid", entityType: "Loan", entityName: `Loan — ${loan.lender}`, description: `ETB ${amount.toLocaleString()} repaid`, timestamp: today(), branch: "Main Branch" });
     return true;
