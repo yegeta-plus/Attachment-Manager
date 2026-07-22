@@ -13,7 +13,17 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 function fmt(n: number) { return `ETB ${n.toLocaleString("en-US")}`; }
 function fmtDate(s: string) { return new Date(s).toLocaleDateString("en-US", { month: "short", day: "numeric" }); }
 
-const INTERVALS = ["weekly", "monthly", "every_10_days", "every_15_days", "yearly"];
+const INTERVALS = ["weekly", "monthly", "every_10_days", "every_15_days", "yearly", "custom"];
+
+function fmtInterval(interval: string) {
+  if (interval === "weekly") return "weekly";
+  if (interval === "monthly") return "monthly";
+  if (interval === "yearly") return "yearly";
+  if (interval === "custom") return "custom";
+  const m = interval.match(/^every_(\d+)_days$/);
+  if (m) return `every ${m[1]} days`;
+  return interval.replace(/_/g, " ");
+}
 const CATEGORIES = ["Rent", "Internet", "Electricity", "Salary", "Water", "Insurance", "Subscription", "Other"];
 
 function RecurringCard({ item, onDelete }: { item: RecurringPayment; onDelete: () => void }) {
@@ -30,7 +40,7 @@ function RecurringCard({ item, onDelete }: { item: RecurringPayment; onDelete: (
       </View>
       <View style={{ flex: 1 }}>
         <Text style={[styles.cardTitle, { color: c.text }]}>{item.name}</Text>
-        <Text style={[styles.cardSub, { color: c.textSecondary }]}>{item.category} · {item.interval.replace("_", " ")} · {wallet?.name}</Text>
+        <Text style={[styles.cardSub, { color: c.textSecondary }]}>{item.category} · {fmtInterval(item.interval)} · {wallet?.name}</Text>
         <Text style={[styles.dueText, { color: urgency }]}>
           {daysLeft <= 0 ? "Due today!" : `Due in ${daysLeft} days (${fmtDate(item.nextDue)})`}
         </Text>
@@ -43,14 +53,17 @@ function RecurringCard({ item, onDelete }: { item: RecurringPayment; onDelete: (
 function AddRecurringModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const { c } = useTheme();
   const { wallets, addRecurring } = useData();
-  const [name, setName] = useState(""); const [amount, setAmount] = useState(""); const [walletId, setWalletId] = useState(wallets[0]?.id ?? ""); const [category, setCategory] = useState("Rent"); const [interval, setInterval] = useState("monthly"); const [advanceMonths, setAdvanceMonths] = useState("0");
+  const [name, setName] = useState(""); const [amount, setAmount] = useState(""); const [walletId, setWalletId] = useState(wallets[0]?.id ?? ""); const [category, setCategory] = useState("Rent"); const [interval, setInterval] = useState("monthly"); const [advanceMonths, setAdvanceMonths] = useState("0"); const [customDays, setCustomDays] = useState("7");
   const handleSave = () => {
     if (!name || !amount) { Alert.alert("Fill required fields"); return; }
+    if (interval === "custom" && (parseInt(customDays) || 0) < 1) { Alert.alert("Enter custom days", "Must be at least 1 day."); return; }
     const adv = parseInt(advanceMonths) || 0;
-    const nextDue = new Date(Date.now() + (adv > 0 ? adv * 30 : 30) * 86400000).toISOString();
-    addRecurring({ name, amount: parseFloat(amount), walletId, category, interval, advanceMonths: adv, lastPaid: new Date().toISOString(), active: true, nextDue });
+    const resolvedInterval = interval === "custom" ? `every_${parseInt(customDays)}_days` : interval;
+    const intervalDays = resolvedInterval === "weekly" ? 7 : resolvedInterval === "monthly" ? 30 : resolvedInterval === "yearly" ? 365 : (parseInt(resolvedInterval.match(/every_(\d+)_days/)?.[1] ?? "30") || 30);
+    const nextDue = new Date(Date.now() + (adv > 0 ? adv * intervalDays : intervalDays) * 86400000).toISOString();
+    addRecurring({ name, amount: parseFloat(amount), walletId, category, interval: resolvedInterval, advanceMonths: adv, lastPaid: new Date().toISOString(), active: true, nextDue });
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setName(""); setAmount(""); onClose();
+    setName(""); setAmount(""); setCustomDays("7"); onClose();
   };
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -78,14 +91,27 @@ function AddRecurringModal({ visible, onClose }: { visible: boolean; onClose: ()
             </View>
           </ScrollView>
           <Text style={[styles.label, { color: c.textSecondary }]}>Interval</Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap" as const, gap: 8, marginBottom: 16 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap" as const, gap: 8, marginBottom: interval === "custom" ? 10 : 16 }}>
             {INTERVALS.map((inv) => (
               <Pressable key={inv} onPress={() => setInterval(inv)}
                 style={[styles.chip, { backgroundColor: c.cardElevated, borderColor: c.border }, interval === inv && { backgroundColor: c.primaryLight, borderColor: c.primary }]}>
-                <Text style={[styles.chipText, { color: c.textSecondary }, interval === inv && { color: c.primary }]}>{inv.replace("_", " ")}</Text>
+                <Text style={[styles.chipText, { color: c.textSecondary }, interval === inv && { color: c.primary }]}>{fmtInterval(inv)}</Text>
               </Pressable>
             ))}
           </View>
+          {interval === "custom" && (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 16 }}>
+              <TextInput
+                style={[styles.input, { flex: 1, marginBottom: 0, backgroundColor: c.cardElevated, color: c.text, borderColor: c.border }]}
+                value={customDays}
+                onChangeText={setCustomDays}
+                keyboardType="number-pad"
+                placeholder="e.g. 45"
+                placeholderTextColor={c.textMuted}
+              />
+              <Text style={[styles.label, { color: c.textSecondary, marginBottom: 0 }]}>days</Text>
+            </View>
+          )}
           <Text style={[styles.label, { color: c.textSecondary }]}>Wallet</Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap" as const, gap: 8, marginBottom: 16 }}>
             {wallets.map((w) => (

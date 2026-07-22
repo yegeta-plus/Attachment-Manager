@@ -144,9 +144,10 @@ function EditTransactionModal({
   const [category, setCategory] = useState(tx?.category ?? "");
   const [reason, setReason] = useState(tx?.reason ?? "");
   const [txDate, setTxDate] = useState(tx?.date?.slice(0, 10) ?? todayISO());
+  const [editAmount, setEditAmount] = useState(tx?.amount.toFixed(2) ?? "");
 
   React.useEffect(() => {
-    if (tx) { setCategory(tx.category); setReason(tx.reason); setTxDate(tx.date.slice(0, 10)); }
+    if (tx) { setCategory(tx.category); setReason(tx.reason); setTxDate(tx.date.slice(0, 10)); setEditAmount(tx.amount.toFixed(2)); }
   }, [tx]);
 
   if (!tx) return null;
@@ -155,10 +156,30 @@ function EditTransactionModal({
     const d = new Date(txDate);
     if (isNaN(d.getTime())) { Alert.alert("Invalid date"); return; }
     if (!within14Days(txDate)) { Alert.alert("Date too old", "Only within last 14 days allowed."); return; }
-    updateTransaction(tx.id, { category, reason, date: d.toISOString(), editedBy: user?.name });
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    onSaved();
-    onClose();
+    const newAmt = parseFloat(editAmount.replace(/,/g, "")) || 0;
+    const amountChanged = newAmt > 0 && Math.abs(newAmt - tx.amount) > 0.001;
+
+    const applyUpdate = () => {
+      const updates: Parameters<typeof updateTransaction>[1] = { category, reason, date: d.toISOString(), editedBy: user?.name };
+      if (amountChanged) updates.amount = newAmt;
+      updateTransaction(tx.id, updates);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      onSaved();
+      onClose();
+    };
+
+    if (amountChanged) {
+      Alert.alert(
+        "Change Amount?",
+        `Updating from ETB ${tx.amount.toLocaleString()} → ETB ${newAmt.toLocaleString()}.\n\nWallet balances are NOT automatically adjusted — this only corrects the record. Add a separate correcting entry if the wallet needs updating.`,
+        [
+          { text: "Cancel", style: "cancel" },
+          { text: "Update Record", style: "destructive", onPress: applyUpdate },
+        ]
+      );
+    } else {
+      applyUpdate();
+    }
   };
 
   const color = txColor(tx.type, c);
@@ -182,6 +203,16 @@ function EditTransactionModal({
               <Feather name={txIcon(tx.type)} size={20} color={color} />
             </View>
           </View>
+
+          <Text style={[styles.label, { color: c.textSecondary }]}>Amount (ETB)</Text>
+          <TextInput
+            style={[styles.input, { backgroundColor: c.cardElevated, color: c.text, borderColor: c.border }]}
+            value={editAmount}
+            onChangeText={setEditAmount}
+            keyboardType="decimal-pad"
+            placeholder="0.00"
+            placeholderTextColor={c.textMuted}
+          />
 
           <DatePicker
             label="Payment Date"
@@ -314,7 +345,10 @@ function AddTransactionModal({ visible, onClose, onAdded, initialType }: {
   const [type, setType] = useState<TransactionType>(initialType ?? "income");
 
   useEffect(() => {
-    if (visible && initialType) setType(initialType);
+    if (visible && initialType) {
+      if (initialType === "credit_sale") { setType("income"); setCreditToggle(true); }
+      else { setType(initialType); setCreditToggle(false); }
+    }
   }, [visible, initialType]);
 
   const [amount, setAmount] = useState("");
@@ -329,11 +363,14 @@ function AddTransactionModal({ visible, onClose, onAdded, initialType }: {
   );
 
   const [customerName, setCustomerName] = useState("");
+  const [creditToggle, setCreditToggle] = useState(false);
+
+  // reset credit toggle when switching away from income
+  useEffect(() => { if (type !== "income") setCreditToggle(false); }, [type]);
 
   const typeOptions: { label: string; value: TransactionType; color: string }[] = [
     { label: "Income", value: "income", color: c.income },
     { label: "Expense", value: "expense", color: c.expense },
-    { label: "Credit Sale", value: "credit_sale", color: "#8B5CF6" },
     { label: "Transfer", value: "transfer", color: c.transfer },
   ];
 
@@ -345,7 +382,7 @@ function AddTransactionModal({ visible, onClose, onAdded, initialType }: {
     if (isNaN(d.getTime())) { Alert.alert("Invalid date"); return; }
     if (!within14Days(txDate)) { Alert.alert("Date too old", "Only within last 14 days allowed."); return; }
 
-    if (type === "credit_sale") {
+    if (type === "income" && creditToggle) {
       if (!totalAmt || totalAmt <= 0) { Alert.alert("Invalid Amount"); return; }
       if (!customerName.trim()) { Alert.alert("Customer Name Required", "Enter the customer's name for the credit sale."); return; }
       addTransaction({
@@ -383,7 +420,7 @@ function AddTransactionModal({ visible, onClose, onAdded, initialType }: {
     }
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setAmount(""); setReason(""); setCustomerName(""); setSplitMode(false);
+    setAmount(""); setReason(""); setCustomerName(""); setSplitMode(false); setCreditToggle(false);
     onAdded();
     onClose();
   };
@@ -409,15 +446,28 @@ function AddTransactionModal({ visible, onClose, onAdded, initialType }: {
               <Pressable key={t.value} onPress={() => setType(t.value)}
                 style={[styles.typeChip, { backgroundColor: c.cardElevated, borderColor: c.border },
                   type === t.value && { backgroundColor: t.color + "25", borderColor: t.color }]}>
-                <Feather name={t.value === "income" ? "arrow-down-left" : t.value === "expense" ? "arrow-up-right" : t.value === "credit_sale" ? "clock" : "repeat"} size={14} color={type === t.value ? t.color : c.textMuted} />
+                <Feather name={t.value === "income" ? "arrow-down-left" : t.value === "expense" ? "arrow-up-right" : "repeat"} size={14} color={type === t.value ? t.color : c.textMuted} />
                 <Text style={[styles.typeChipText, { color: c.textSecondary }, type === t.value && { color: t.color }]}>{t.label}</Text>
               </Pressable>
             ))}
           </View>
 
+          {type === "income" && (
+            <View style={[styles.splitToggleRow, { borderColor: c.border, marginBottom: 4 }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.label, { color: c.textSecondary, marginBottom: 0 }]}>Sale on Credit</Text>
+                <Text style={{ fontSize: 11, color: c.textMuted, marginTop: 2 }}>Record income & create a receivable</Text>
+              </View>
+              <Pressable onPress={() => { setCreditToggle((v) => !v); Haptics.selectionAsync(); }}
+                style={[styles.toggle, { backgroundColor: creditToggle ? "#8B5CF6" : c.cardElevated, borderColor: c.border }]}>
+                <View style={[styles.toggleKnob, { backgroundColor: "#fff", transform: [{ translateX: creditToggle ? 18 : 2 }] }]} />
+              </Pressable>
+            </View>
+          )}
+
           <DatePicker label="Date" value={txDate} onChange={setTxDate} maxDaysBack={14} />
 
-          {type === "credit_sale" && (
+          {type === "income" && creditToggle && (
             <>
               <Text style={[styles.label, { color: c.textSecondary }]}>Customer Name *</Text>
               <TextInput
@@ -436,7 +486,7 @@ function AddTransactionModal({ visible, onClose, onAdded, initialType }: {
             </>
           )}
 
-          {type !== "transfer" && type !== "credit_sale" && (
+          {type !== "transfer" && !(type === "income" && creditToggle) && (
             <View style={[styles.splitToggleRow, { borderColor: c.border }]}>
               <Text style={[styles.label, { color: c.textSecondary, marginBottom: 0 }]}>Split across wallets</Text>
               <Pressable onPress={() => setSplitMode((v) => !v)}

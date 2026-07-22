@@ -1,3 +1,4 @@
+import AIFloatingWidget from "@/components/AIFloatingWidget";
 import { useAuth } from "@/contexts/AuthContext";
 import { useData, type Transaction, type UpcomingPayment, type Wallet } from "@/contexts/DataContext";
 import { useTheme, type ThemeColors, type ThemeMode } from "@/contexts/ThemeContext";
@@ -640,6 +641,7 @@ export default function DashboardScreen() {
         </View>
       </ScrollView>
       <NotificationsModal visible={showNotifications} onClose={() => setShowNotifications(false)} />
+      <AIFloatingWidget bottomOffset={60} />
     </View>
   );
 }
