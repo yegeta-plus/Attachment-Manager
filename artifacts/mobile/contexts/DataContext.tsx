@@ -3,7 +3,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { computeEqubEndDate } from "@/utils/ethiopianCalendar";
 
 export type TransactionType =
-  | "income" | "expense" | "transfer"
+  | "income" | "expense" | "transfer" | "credit_sale"
   | "equb_payment" | "equb_payout"
   | "loan_payment" | "loan_received" | "recurring";
 
@@ -123,7 +123,7 @@ export interface DistributionSnapshot {
 }
 
 export const DEFAULT_CATEGORIES = [
-  "Product Sales", "Service Revenue", "Consulting", "Salaries",
+  "Product Sales", "Service Income", "Consulting", "Salaries",
   "Rent", "Procurement", "IT & Internet", "Utilities", "Transport",
   "Marketing", "Insurance", "Security", "Equb", "Loan", "Transfer", "Other",
 ];
@@ -168,6 +168,9 @@ interface DataContextType {
   writeOffReceivable: (id: string) => void;
   deleteReceivable: (id: string) => void;
   distributions: DistributionSnapshot[];
+  createBackup: () => Promise<string>;
+  listBackups: () => Promise<string[]>;
+  restoreBackup: (dateKey: string) => Promise<boolean>;
   addCalendarEvent: (e: Omit<CalendarEvent, "id">) => void;
   updateCalendarEvent: (id: string, updates: Partial<Omit<CalendarEvent, "id">>) => void;
   deleteCalendarEvent: (id: string) => void;
@@ -298,8 +301,16 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
   const isOutgoing = (type: TransactionType) =>
     type === "expense" || type === "transfer" || type === "equb_payment" || type === "loan_payment" || type === "recurring";
+  const isCreditSale = (type: TransactionType) => type === "credit_sale";
 
   const addTransaction = useCallback((tx: Omit<Transaction, "id">): boolean => {
+    // Credit sale: record as income for reporting but don't move wallet funds yet
+    if (isCreditSale(tx.type)) {
+      const newTx: Transaction = { ...tx, id: genId() };
+      setTransactions((prev) => { const next = [newTx, ...prev]; persist(KEYS.transactions, next); return next; });
+      addLog({ actor: tx.createdBy, actorRole: "User", action: "created", entityType: "Transaction", entityName: tx.category, description: `Credit sale ETB ${tx.amount.toLocaleString()} — ${tx.reason}`, timestamp: today(), branch: "Main Branch" });
+      return true;
+    }
     const out = isOutgoing(tx.type);
     if (tx.splits && tx.splits.length > 0) {
       for (const s of tx.splits) {
@@ -353,6 +364,10 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     const tx = transactions.find((t) => t.id === id);
     if (!tx) return;
     setTransactions((prev) => { const next = prev.filter((t) => t.id !== id); persist(KEYS.transactions, next); return next; });
+    if (isCreditSale(tx.type)) {
+      addLog({ actor: "User", actorRole: "Admin", action: "deleted", entityType: "Transaction", entityName: tx.category, description: `Deleted credit sale ETB ${tx.amount.toLocaleString()}`, timestamp: today(), branch: "Main Branch" });
+      return;
+    }
     setWallets((prev) => {
       const out = isOutgoing(tx.type);
       let next = [...prev];
@@ -510,7 +525,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     const rec = receivables.find((r) => r.id === id);
     if (!rec || rec.outstanding <= 0 || amount <= 0) return false;
     const collected = Math.min(amount, rec.outstanding);
-    const ok = addTransaction({ type: "income", amount: collected, walletId, category: rec.category || "Service Revenue", reason: `Collection from ${rec.customerName}${note ? " — " + note : ""}`, date: today(), createdBy: userName });
+    const ok = addTransaction({ type: "income", amount: collected, walletId, category: rec.category || "Service Income", reason: `Collection from ${rec.customerName}${note ? " — " + note : ""}`, date: today(), createdBy: userName });
     if (!ok) return false;
     const col: ReceivableCollection = { id: genId(), amount: collected, date: today(), walletId, note };
     setReceivables((prev) => {
@@ -537,6 +552,90 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const deleteReceivable = useCallback((id: string) => {
     setReceivables((prev) => { const next = prev.filter((r) => r.id !== id); persist(KEYS.receivables, next); return next; });
   }, [persist]);
+
+  // ── Daily auto-backup on startup ─────────────────────────────────────────
+  useEffect(() => {
+    const autoBackup = async () => {
+      const dateKey = new Date().toISOString().slice(0, 10);
+      const existing = await AsyncStorage.getItem(`@pluszone/backup_${dateKey}`);
+      if (existing) return;
+      const [w, t, e, l, r, g, a, cats, rec, cal, dist] = await Promise.all([
+        AsyncStorage.getItem(KEYS.wallets), AsyncStorage.getItem(KEYS.transactions),
+        AsyncStorage.getItem(KEYS.equbs), AsyncStorage.getItem(KEYS.loans),
+        AsyncStorage.getItem(KEYS.recurring), AsyncStorage.getItem(KEYS.goals),
+        AsyncStorage.getItem(KEYS.assets), AsyncStorage.getItem(KEYS.categories),
+        AsyncStorage.getItem(KEYS.receivables), AsyncStorage.getItem(KEYS.calendarEvents),
+        AsyncStorage.getItem(KEYS.distributions),
+      ]);
+      const data = {
+        wallets: w ? JSON.parse(w) : [], transactions: t ? JSON.parse(t) : [],
+        equbs: e ? JSON.parse(e) : [], loans: l ? JSON.parse(l) : [],
+        recurringPayments: r ? JSON.parse(r) : [], goals: g ? JSON.parse(g) : [],
+        assets: a ? JSON.parse(a) : [], categories: cats ? JSON.parse(cats) : DEFAULT_CATEGORIES,
+        receivables: rec ? JSON.parse(rec) : [], calendarEvents: cal ? JSON.parse(cal) : [],
+        distributions: dist ? JSON.parse(dist) : [], createdAt: new Date().toISOString(),
+      };
+      await AsyncStorage.setItem(`@pluszone/backup_${dateKey}`, JSON.stringify(data));
+      const indexRaw = await AsyncStorage.getItem("@pluszone/backup_index");
+      const index: string[] = indexRaw ? JSON.parse(indexRaw) : [];
+      if (!index.includes(dateKey)) {
+        const updated = [dateKey, ...index].slice(0, 30);
+        await AsyncStorage.setItem("@pluszone/backup_index", JSON.stringify(updated));
+      }
+    };
+    const timer = setTimeout(autoBackup, 6000);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const createBackup = useCallback(async (): Promise<string> => {
+    const dateKey = new Date().toISOString().slice(0, 10);
+    const backupKey = `@pluszone/backup_${dateKey}`;
+    const data = {
+      wallets, transactions, equbs, loans, recurringPayments, goals,
+      assets, categories, receivables, calendarEvents, distributions,
+      createdAt: new Date().toISOString(),
+    };
+    await AsyncStorage.setItem(backupKey, JSON.stringify(data));
+    const indexRaw = await AsyncStorage.getItem("@pluszone/backup_index");
+    const index: string[] = indexRaw ? JSON.parse(indexRaw) : [];
+    if (!index.includes(dateKey)) {
+      const updated = [dateKey, ...index].slice(0, 30);
+      await AsyncStorage.setItem("@pluszone/backup_index", JSON.stringify(updated));
+    }
+    return dateKey;
+  }, [wallets, transactions, equbs, loans, recurringPayments, goals, assets, categories, receivables, calendarEvents, distributions]);
+
+  const listBackups = useCallback(async (): Promise<string[]> => {
+    const indexRaw = await AsyncStorage.getItem("@pluszone/backup_index");
+    return indexRaw ? JSON.parse(indexRaw) : [];
+  }, []);
+
+  const restoreBackup = useCallback(async (dateKey: string): Promise<boolean> => {
+    const raw = await AsyncStorage.getItem(`@pluszone/backup_${dateKey}`);
+    if (!raw) return false;
+    try {
+      const d = JSON.parse(raw);
+      async function applySlice(key: string, setter: React.Dispatch<React.SetStateAction<unknown[]>>, val: unknown[] | undefined) {
+        if (!val) return;
+        setter(val);
+        await AsyncStorage.setItem(key, JSON.stringify(val));
+      }
+      await Promise.all([
+        applySlice(KEYS.wallets, setWallets as React.Dispatch<React.SetStateAction<unknown[]>>, d.wallets),
+        applySlice(KEYS.transactions, setTransactions as React.Dispatch<React.SetStateAction<unknown[]>>, d.transactions),
+        applySlice(KEYS.equbs, setEqubs as React.Dispatch<React.SetStateAction<unknown[]>>, d.equbs),
+        applySlice(KEYS.loans, setLoans as React.Dispatch<React.SetStateAction<unknown[]>>, d.loans),
+        applySlice(KEYS.recurring, setRecurringPayments as React.Dispatch<React.SetStateAction<unknown[]>>, d.recurringPayments),
+        applySlice(KEYS.goals, setGoals as React.Dispatch<React.SetStateAction<unknown[]>>, d.goals),
+        applySlice(KEYS.assets, setAssets as React.Dispatch<React.SetStateAction<unknown[]>>, d.assets),
+        applySlice(KEYS.categories, setCategories as React.Dispatch<React.SetStateAction<unknown[]>>, d.categories),
+        applySlice(KEYS.receivables, setReceivables as React.Dispatch<React.SetStateAction<unknown[]>>, d.receivables),
+        applySlice(KEYS.calendarEvents, setCalendarEvents as React.Dispatch<React.SetStateAction<unknown[]>>, d.calendarEvents),
+        applySlice(KEYS.distributions, setDistributions as React.Dispatch<React.SetStateAction<unknown[]>>, d.distributions),
+      ]);
+      return true;
+    } catch { return false; }
+  }, []);
 
   const addCalendarEvent = useCallback((e: Omit<CalendarEvent, "id">) => {
     const newE: CalendarEvent = { ...e, id: genId() };
@@ -590,7 +689,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const getMonthlyIncome = useCallback(() => {
     const now = new Date();
     return _monthTxs(now.getMonth(), now.getFullYear())
-      .filter((t) => t.type === "income" || t.type === "equb_payout" || t.type === "loan_received")
+      .filter((t) => t.type === "income" || t.type === "credit_sale" || t.type === "equb_payout" || t.type === "loan_received")
       .reduce((s, t) => s + t.amount, 0);
   }, [_monthTxs]);
 
@@ -607,7 +706,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     const ly = now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
     const txs = _monthTxs(lm, ly);
     return {
-      income: txs.filter((t) => t.type === "income" || t.type === "equb_payout" || t.type === "loan_received").reduce((s, t) => s + t.amount, 0),
+      income: txs.filter((t) => t.type === "income" || t.type === "credit_sale" || t.type === "equb_payout" || t.type === "loan_received").reduce((s, t) => s + t.amount, 0),
       expense: txs.filter((t) => t.type === "expense" || t.type === "equb_payment" || t.type === "loan_payment" || t.type === "recurring").reduce((s, t) => s + t.amount, 0),
     };
   }, [_monthTxs]);
@@ -615,7 +714,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const getYearToDate = useCallback(() => {
     const year = new Date().getFullYear();
     const txs = transactions.filter((t) => new Date(t.date).getFullYear() === year);
-    const income = txs.filter((t) => t.type === "income" || t.type === "equb_payout" || t.type === "loan_received").reduce((s, t) => s + t.amount, 0);
+    const income = txs.filter((t) => t.type === "income" || t.type === "credit_sale" || t.type === "equb_payout" || t.type === "loan_received").reduce((s, t) => s + t.amount, 0);
     const expense = txs.filter((t) => t.type === "expense" || t.type === "equb_payment" || t.type === "loan_payment" || t.type === "recurring").reduce((s, t) => s + t.amount, 0);
     return { income, expense, profit: income - expense };
   }, [transactions]);
@@ -647,7 +746,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       const d = new Date(); d.setDate(d.getDate() - i);
       labels.push(dayNames[d.getDay()]);
       const dayTxs = transactions.filter((t) => { const td = new Date(t.date); return td.getDate() === d.getDate() && td.getMonth() === d.getMonth() && td.getFullYear() === d.getFullYear(); });
-      income.push(dayTxs.filter((t) => t.type === "income" || t.type === "equb_payout" || t.type === "loan_received").reduce((s, t) => s + t.amount, 0));
+      income.push(dayTxs.filter((t) => t.type === "income" || t.type === "credit_sale" || t.type === "equb_payout" || t.type === "loan_received").reduce((s, t) => s + t.amount, 0));
       expense.push(dayTxs.filter((t) => t.type === "expense" || t.type === "equb_payment" || t.type === "loan_payment" || t.type === "recurring").reduce((s, t) => s + t.amount, 0));
     }
     return { labels, income, expense };
@@ -714,6 +813,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       getLastMonthData, getYearToDate,
       getHealthScore, getWeeklyData, getWeeklyAverageIncome, getUpcomingPayments, getTopCategories,
       getEqubEndDate, getOutstandingReceivables,
+      createBackup, listBackups, restoreBackup,
     }}>
       {children}
     </DataContext.Provider>

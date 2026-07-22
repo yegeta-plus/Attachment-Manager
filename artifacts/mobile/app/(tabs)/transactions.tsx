@@ -9,9 +9,9 @@ import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams } from "expo-router";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Alert, FlatList, KeyboardAvoidingView, Modal, Platform,
+  Alert, Animated, FlatList, KeyboardAvoidingView, Modal, Platform,
   Pressable, ScrollView, SectionList, StyleSheet, Text, TextInput, View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -31,30 +31,32 @@ const FILTER_OPTS: { label: string; value: FilterType }[] = [
   { label: "All", value: "all" },
   { label: "Income", value: "income" },
   { label: "Expense", value: "expense" },
+  { label: "Credit", value: "credit_sale" },
   { label: "Transfer", value: "transfer" },
   { label: "Equb", value: "equb" },
   { label: "Loan", value: "loan" },
 ];
 
 const TX_LABELS: Record<TransactionType, string> = {
-  income: "Income", expense: "Expense", transfer: "Transfer",
+  income: "Income", expense: "Expense", transfer: "Transfer", credit_sale: "Credit Sale",
   equb_payment: "Equb Payment", equb_payout: "Equb Payout",
   loan_payment: "Loan Payment", loan_received: "Loan Received",
   recurring: "Recurring",
 };
 
 function txColor(type: TransactionType, c: ThemeColors): string {
-  if (type === "income" || type === "equb_payout" || type === "loan_received") return c.income;
+  if (type === "income" || type === "credit_sale" || type === "equb_payout" || type === "loan_received") return c.income;
   if (type === "transfer") return c.transfer;
   return c.expense;
 }
 function txSign(type: TransactionType): string {
-  if (type === "income" || type === "equb_payout" || type === "loan_received") return "+";
+  if (type === "income" || type === "credit_sale" || type === "equb_payout" || type === "loan_received") return "+";
   if (type === "transfer") return "↔";
   return "-";
 }
-function txIcon(type: TransactionType): "arrow-down-left" | "arrow-up-right" | "repeat" | "users" | "trending-down" | "credit-card" {
+function txIcon(type: TransactionType): "arrow-down-left" | "arrow-up-right" | "repeat" | "users" | "trending-down" | "credit-card" | "clock" {
   if (type === "income" || type === "equb_payout" || type === "loan_received") return "arrow-down-left";
+  if (type === "credit_sale") return "clock";
   if (type === "transfer") return "repeat";
   if (type === "equb_payment") return "users";
   if (type === "loan_payment") return "trending-down";
@@ -62,7 +64,7 @@ function txIcon(type: TransactionType): "arrow-down-left" | "arrow-up-right" | "
   return "arrow-up-right";
 }
 function txEffect(type: TransactionType, amount: number): number {
-  if (type === "income" || type === "equb_payout" || type === "loan_received") return amount;
+  if (type === "income" || type === "credit_sale" || type === "equb_payout" || type === "loan_received") return amount;
   if (type === "transfer") return 0;
   return -amount;
 }
@@ -307,7 +309,7 @@ function AddTransactionModal({ visible, onClose, onAdded, initialType }: {
 }) {
   const { c } = useTheme();
   const styles = useMemo(() => makeStyles(c), [c]);
-  const { wallets, addTransaction, categories } = useData();
+  const { wallets, addTransaction, addReceivable, categories } = useData();
   const { user } = useAuth();
   const [type, setType] = useState<TransactionType>(initialType ?? "income");
 
@@ -326,9 +328,12 @@ function AddTransactionModal({ visible, onClose, onAdded, initialType }: {
     wallets.slice(0, 2).map((w) => ({ walletId: w.id, amount: "" }))
   );
 
+  const [customerName, setCustomerName] = useState("");
+
   const typeOptions: { label: string; value: TransactionType; color: string }[] = [
     { label: "Income", value: "income", color: c.income },
     { label: "Expense", value: "expense", color: c.expense },
+    { label: "Credit Sale", value: "credit_sale", color: "#8B5CF6" },
     { label: "Transfer", value: "transfer", color: c.transfer },
   ];
 
@@ -340,7 +345,22 @@ function AddTransactionModal({ visible, onClose, onAdded, initialType }: {
     if (isNaN(d.getTime())) { Alert.alert("Invalid date"); return; }
     if (!within14Days(txDate)) { Alert.alert("Date too old", "Only within last 14 days allowed."); return; }
 
-    if (splitMode) {
+    if (type === "credit_sale") {
+      if (!totalAmt || totalAmt <= 0) { Alert.alert("Invalid Amount"); return; }
+      if (!customerName.trim()) { Alert.alert("Customer Name Required", "Enter the customer's name for the credit sale."); return; }
+      addTransaction({
+        type: "credit_sale", amount: totalAmt, walletId: walletId || wallets[0]?.id,
+        category, reason: customerName.trim() + (reason ? " — " + reason : ""),
+        date: d.toISOString(), createdBy: user?.name ?? "User",
+      });
+      addReceivable({
+        customerName: customerName.trim(),
+        amount: totalAmt,
+        dueDate: new Date(d.getTime() + 30 * 86400000).toISOString().slice(0, 10),
+        category,
+        note: reason || undefined,
+      });
+    } else if (splitMode) {
       const validSplits: TxSplit[] = splits
         .map((s) => ({ walletId: s.walletId, amount: parseFloat(s.amount) || 0 }))
         .filter((s) => s.amount > 0);
@@ -363,7 +383,7 @@ function AddTransactionModal({ visible, onClose, onAdded, initialType }: {
     }
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setAmount(""); setReason(""); setSplitMode(false);
+    setAmount(""); setReason(""); setCustomerName(""); setSplitMode(false);
     onAdded();
     onClose();
   };
@@ -389,7 +409,7 @@ function AddTransactionModal({ visible, onClose, onAdded, initialType }: {
               <Pressable key={t.value} onPress={() => setType(t.value)}
                 style={[styles.typeChip, { backgroundColor: c.cardElevated, borderColor: c.border },
                   type === t.value && { backgroundColor: t.color + "25", borderColor: t.color }]}>
-                <Feather name={t.value === "income" ? "arrow-down-left" : t.value === "expense" ? "arrow-up-right" : "repeat"} size={14} color={type === t.value ? t.color : c.textMuted} />
+                <Feather name={t.value === "income" ? "arrow-down-left" : t.value === "expense" ? "arrow-up-right" : t.value === "credit_sale" ? "clock" : "repeat"} size={14} color={type === t.value ? t.color : c.textMuted} />
                 <Text style={[styles.typeChipText, { color: c.textSecondary }, type === t.value && { color: t.color }]}>{t.label}</Text>
               </Pressable>
             ))}
@@ -397,7 +417,26 @@ function AddTransactionModal({ visible, onClose, onAdded, initialType }: {
 
           <DatePicker label="Date" value={txDate} onChange={setTxDate} maxDaysBack={14} />
 
-          {type !== "transfer" && (
+          {type === "credit_sale" && (
+            <>
+              <Text style={[styles.label, { color: c.textSecondary }]}>Customer Name *</Text>
+              <TextInput
+                style={[styles.input, { backgroundColor: c.cardElevated, color: c.text, borderColor: c.border }]}
+                value={customerName}
+                onChangeText={setCustomerName}
+                placeholder="Who is buying on credit?"
+                placeholderTextColor={c.textMuted}
+              />
+              <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, borderRadius: 10, padding: 10, marginBottom: 16, backgroundColor: "#8B5CF622", borderWidth: 1, borderColor: "#8B5CF644" }}>
+                <Feather name="info" size={14} color="#8B5CF6" style={{ marginTop: 1 }} />
+                <Text style={{ flex: 1, fontSize: 12, color: "#8B5CF6", lineHeight: 17 }}>
+                  Sale is recorded as income and a receivable is created. Wallet balance stays unchanged until the customer pays.
+                </Text>
+              </View>
+            </>
+          )}
+
+          {type !== "transfer" && type !== "credit_sale" && (
             <View style={[styles.splitToggleRow, { borderColor: c.border }]}>
               <Text style={[styles.label, { color: c.textSecondary, marginBottom: 0 }]}>Split across wallets</Text>
               <Pressable onPress={() => setSplitMode((v) => !v)}
@@ -537,6 +576,23 @@ export default function TransactionsScreen() {
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
+  // Scroll-hide filter bar
+  const filterAnim = useRef(new Animated.Value(1)).current;
+  const lastScrollY = useRef(0);
+  const filterShown = useRef(true);
+
+  const onScrollList = (e: { nativeEvent: { contentOffset: { y: number } } }) => {
+    const y = e.nativeEvent.contentOffset.y;
+    if (y > 50 && y > lastScrollY.current + 4 && filterShown.current) {
+      filterShown.current = false;
+      Animated.timing(filterAnim, { toValue: 0, duration: 200, useNativeDriver: false }).start();
+    } else if ((y < 10 || y < lastScrollY.current - 25) && !filterShown.current) {
+      filterShown.current = true;
+      Animated.timing(filterAnim, { toValue: 1, duration: 200, useNativeDriver: false }).start();
+    }
+    lastScrollY.current = y;
+  };
+
   useEffect(() => {
     const t = params.openAdd;
     if (t === "income" || t === "expense" || t === "transfer") {
@@ -626,81 +682,84 @@ export default function TransactionsScreen() {
         )}
       </View>
 
-      {filtered.length > 0 && (
-        <View style={[styles.summaryRow, { backgroundColor: c.card, borderColor: c.border }]}>
-          <View style={{ flex: 1, alignItems: "center" }}>
-            <Text style={[styles.summaryAmt, { color: c.income }]}>+{fmt(totalIn)}</Text>
-            <Text style={[styles.summaryLabel, { color: c.textMuted }]}>In</Text>
-          </View>
-          <View style={[styles.summaryDiv, { backgroundColor: c.border }]} />
-          <View style={{ flex: 1, alignItems: "center" }}>
-            <Text style={[styles.summaryAmt, { color: c.expense }]}>-{fmt(totalOut)}</Text>
-            <Text style={[styles.summaryLabel, { color: c.textMuted }]}>Out</Text>
-          </View>
-          <View style={[styles.summaryDiv, { backgroundColor: c.border }]} />
-          <View style={{ flex: 1, alignItems: "center" }}>
-            <Text style={[styles.summaryAmt, { color: totalIn - totalOut >= 0 ? c.income : c.expense }]}>
-              {totalIn - totalOut >= 0 ? "+" : ""}{fmt(totalIn - totalOut)}
-            </Text>
-            <Text style={[styles.summaryLabel, { color: c.textMuted }]}>Net</Text>
-          </View>
-        </View>
-      )}
-
-      <View style={[styles.searchBar, { backgroundColor: c.card, borderColor: c.border }]}>
-        <Feather name="search" size={16} color={c.textMuted} />
-        <TextInput
-          style={[styles.searchInput, { color: c.text }]}
-          value={search}
-          onChangeText={setSearch}
-          placeholder="Search by category or note..."
-          placeholderTextColor={c.textMuted}
-        />
-        {search.length > 0 && (
-          <Pressable onPress={() => setSearch("")} hitSlop={8}>
-            <Feather name="x" size={16} color={c.textMuted} />
-          </Pressable>
-        )}
-      </View>
-
-      <DateFilterBar selected={datePreset} onChange={setDatePreset} resultCount={filtered.length} />
-
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={[styles.filterRow, { backgroundColor: c.background }]}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 10, gap: 8 }}
-      >
-        {FILTER_OPTS.map((t) => {
-          const active = typeFilter === t.value;
-          const chipColor =
-            t.value === "income" ? c.income :
-            t.value === "expense" ? c.expense :
-            t.value === "transfer" ? c.transfer :
-            t.value === "equb" ? c.equb :
-            t.value === "loan" ? c.loan :
-            c.primary;
-          return (
-            <Pressable
-              key={t.value}
-              onPress={() => setTypeFilter(t.value)}
-              style={[
-                styles.filterChip,
-                { backgroundColor: c.card, borderColor: c.border },
-                active && { backgroundColor: chipColor + "22", borderColor: chipColor },
-              ]}
-            >
-              <Text style={[
-                styles.filterChipText,
-                { color: c.text },
-                active && { color: chipColor, fontWeight: "700" as const },
-              ]}>
-                {t.label}
+      <Animated.View style={{ opacity: filterAnim, maxHeight: filterAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 260] }), overflow: "hidden" }}>
+        {filtered.length > 0 && (
+          <View style={[styles.summaryRow, { backgroundColor: c.card, borderColor: c.border }]}>
+            <View style={{ flex: 1, alignItems: "center" }}>
+              <Text style={[styles.summaryAmt, { color: c.income }]}>+{fmt(totalIn)}</Text>
+              <Text style={[styles.summaryLabel, { color: c.textMuted }]}>In</Text>
+            </View>
+            <View style={[styles.summaryDiv, { backgroundColor: c.border }]} />
+            <View style={{ flex: 1, alignItems: "center" }}>
+              <Text style={[styles.summaryAmt, { color: c.expense }]}>-{fmt(totalOut)}</Text>
+              <Text style={[styles.summaryLabel, { color: c.textMuted }]}>Out</Text>
+            </View>
+            <View style={[styles.summaryDiv, { backgroundColor: c.border }]} />
+            <View style={{ flex: 1, alignItems: "center" }}>
+              <Text style={[styles.summaryAmt, { color: totalIn - totalOut >= 0 ? c.income : c.expense }]}>
+                {totalIn - totalOut >= 0 ? "+" : ""}{fmt(totalIn - totalOut)}
               </Text>
+              <Text style={[styles.summaryLabel, { color: c.textMuted }]}>Net</Text>
+            </View>
+          </View>
+        )}
+
+        <View style={[styles.searchBar, { backgroundColor: c.card, borderColor: c.border }]}>
+          <Feather name="search" size={16} color={c.textMuted} />
+          <TextInput
+            style={[styles.searchInput, { color: c.text }]}
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Search by category or note..."
+            placeholderTextColor={c.textMuted}
+          />
+          {search.length > 0 && (
+            <Pressable onPress={() => setSearch("")} hitSlop={8}>
+              <Feather name="x" size={16} color={c.textMuted} />
             </Pressable>
-          );
-        })}
-      </ScrollView>
+          )}
+        </View>
+
+        <DateFilterBar selected={datePreset} onChange={setDatePreset} resultCount={filtered.length} />
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={[styles.filterRow, { backgroundColor: c.background }]}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 10, gap: 8 }}
+        >
+          {FILTER_OPTS.map((t) => {
+            const active = typeFilter === t.value;
+            const chipColor =
+              t.value === "income" ? c.income :
+              t.value === "expense" ? c.expense :
+              t.value === "credit_sale" ? c.income :
+              t.value === "transfer" ? c.transfer :
+              t.value === "equb" ? c.equb :
+              t.value === "loan" ? c.loan :
+              c.primary;
+            return (
+              <Pressable
+                key={t.value}
+                onPress={() => setTypeFilter(t.value)}
+                style={[
+                  styles.filterChip,
+                  { backgroundColor: c.card, borderColor: c.border },
+                  active && { backgroundColor: chipColor + "22", borderColor: chipColor },
+                ]}
+              >
+                <Text style={[
+                  styles.filterChipText,
+                  { color: c.text },
+                  active && { color: chipColor, fontWeight: "700" as const },
+                ]}>
+                  {t.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </Animated.View>
 
       <SectionList
         sections={grouped}
@@ -723,6 +782,8 @@ export default function TransactionsScreen() {
         contentContainerStyle={{ paddingBottom: 100 + (Platform.OS === "web" ? 34 : insets.bottom), paddingHorizontal: 16, paddingTop: 4 }}
         stickySectionHeadersEnabled={false}
         showsVerticalScrollIndicator={false}
+        onScroll={onScrollList}
+        scrollEventThrottle={16}
         ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
         SectionSeparatorComponent={() => <View style={{ height: 4 }} />}
         ListEmptyComponent={

@@ -1,11 +1,11 @@
 import { useAuth } from "@/contexts/AuthContext";
 import { useData, type Transaction, type UpcomingPayment, type Wallet } from "@/contexts/DataContext";
-import { useTheme, type ThemeColors } from "@/contexts/ThemeContext";
+import { useTheme, type ThemeColors, type ThemeMode } from "@/contexts/ThemeContext";
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   FlatList, Modal, Platform, Pressable, ScrollView,
   StyleSheet, Text, View,
@@ -292,7 +292,7 @@ const notifStyles = StyleSheet.create({
 // ── Main screen ───────────────────────────────────────────────────────────────
 export default function DashboardScreen() {
   const insets = useSafeAreaInsets();
-  const { c, isDark } = useTheme();
+  const { c, isDark, mode, setMode } = useTheme();
   const styles = useMemo(() => makeStyles(c), [c]);
   const { user } = useAuth();
   const {
@@ -304,7 +304,36 @@ export default function DashboardScreen() {
 
   const [balanceHidden, setBalanceHidden] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [, setTick] = useState(0);
+  const [isOnline, setIsOnline] = useState(true);
   const topPad = Platform.OS === "web" ? 67 : insets.top;
+
+  // 1-second ticker for live greeting/date refresh
+  useEffect(() => {
+    const id = setInterval(() => setTick((t) => t + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  // Offline detection (web: events; native: periodic ping)
+  useEffect(() => {
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      setIsOnline(navigator.onLine);
+      const onOnline = () => setIsOnline(true);
+      const onOffline = () => setIsOnline(false);
+      window.addEventListener("online", onOnline);
+      window.addEventListener("offline", onOffline);
+      return () => { window.removeEventListener("online", onOnline); window.removeEventListener("offline", onOffline); };
+    } else {
+      let alive = true;
+      const ping = async () => {
+        try { await Promise.race([fetch("https://clients3.google.com/generate_204"), new Promise((_, r) => setTimeout(() => r(new Error()), 4000))]); if (alive) setIsOnline(true); }
+        catch { if (alive) setIsOnline(false); }
+      };
+      ping();
+      const id = setInterval(ping, 10000);
+      return () => { alive = false; clearInterval(id); };
+    }
+  }, []);
   const bottomPad = Platform.OS === "web" ? 34 : insets.bottom;
 
   const total = getTotalBalance();
@@ -361,12 +390,23 @@ export default function DashboardScreen() {
               <Text style={[styles.dateText, { color: c.textSecondary }]}>{getDateStr()}</Text>
             </View>
             <Pressable style={[styles.iconBtn, { backgroundColor: c.card, borderColor: c.border }]}
+              onPress={() => { const next: ThemeMode = mode === "dark" ? "light" : mode === "light" ? "system" : "dark"; setMode(next); Haptics.selectionAsync(); }}>
+              <Feather name={mode === "dark" ? "moon" : mode === "light" ? "sun" : "monitor"} size={17} color={c.textSecondary} />
+            </Pressable>
+            <Pressable style={[styles.iconBtn, { backgroundColor: c.card, borderColor: c.border }]}
               onPress={() => { Haptics.selectionAsync(); setShowNotifications(true); }}>
               <Feather name="bell" size={17} color={urgentCount > 0 ? c.expense : c.textSecondary} />
               {urgentCount > 0 && <View style={[styles.notifDot, { backgroundColor: c.expense }]}><Text style={styles.notifCount}>{urgentCount}</Text></View>}
             </Pressable>
           </View>
         </View>
+
+        {!isOnline && (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginHorizontal: 16, marginBottom: 6, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: c.expense + "18", borderWidth: 1, borderColor: c.expense + "44" }}>
+            <Feather name="wifi-off" size={14} color={c.expense} />
+            <Text style={{ fontSize: 12, fontWeight: "600", color: c.expense }}>Offline — data is saved locally</Text>
+          </View>
+        )}
 
         {/* ── Greeting ───────────────────────────────────── */}
         <View style={styles.greeting}>
@@ -402,7 +442,7 @@ export default function DashboardScreen() {
             <View style={styles.plItem}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
                 <View style={[styles.plDot, { backgroundColor: c.income }]} />
-                <Text style={[styles.plLabel, { color: c.textSecondary }]}>Revenue</Text>
+                <Text style={[styles.plLabel, { color: c.textSecondary }]}>Income</Text>
               </View>
               <Text style={[styles.plValue, { color: c.income }]}>
                 {balanceHidden ? "••••" : fmtCompact(income)}
@@ -434,7 +474,7 @@ export default function DashboardScreen() {
         {/* ── KPI Grid ───────────────────────────────────────────── */}
         <View style={styles.section}>
           <View style={styles.kpiGrid}>
-            <KPICard label="MTD Revenue" value={income} prev={lastMonth.income} icon="arrow-down-left" color={c.income} light={c.incomeLight} />
+            <KPICard label="MTD Income" value={income} prev={lastMonth.income} icon="arrow-down-left" color={c.income} light={c.incomeLight} />
             <KPICard label="MTD Expenses" value={expense} prev={lastMonth.expense} icon="arrow-up-right" color={c.expense} light={c.expenseLight} />
           </View>
           <View style={[styles.kpiGrid, { marginTop: 10 }]}>

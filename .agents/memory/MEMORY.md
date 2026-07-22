@@ -1,0 +1,1 @@
+- [PlusZone feature batch 2](pluszone-batch2.md) — 7 features implemented July 2026; key patterns and gotchas recorded

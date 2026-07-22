@@ -11,7 +11,7 @@ export default function MoreScreen() {
   const insets = useSafeAreaInsets();
   const { c, mode, isDark, setMode } = useTheme();
   const styles = useMemo(() => makeStyles(c), [c]);
-  const { user, logout, canEditUsers, canManageCategories, isSuperAdmin } = useAuth();
+  const { user, logout, canEditUsers, canManageCategories, canManageFinancials, isSuperAdmin } = useAuth();
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
   const roleColor = user?.role === "super_admin" ? c.accent : user?.role === "admin" ? c.primary : c.textSecondary;
@@ -45,6 +45,9 @@ export default function MoreScreen() {
     ];
     if (canManageCategories()) {
       base.push({ icon: "tag", label: "Categories", route: "/more/categories", color: c.primary, desc: "Manage categories" });
+    }
+    if (canManageFinancials()) {
+      base.push({ icon: "database", label: "Backup & Restore", route: "/more/backup", color: "#8B5CF6", desc: "Daily snapshots & restore" });
     }
     if (canEditUsers()) {
       base.push({ icon: "users", label: "Users", route: "/more/users", color: c.accent, desc: "User management" });

@@ -45,6 +45,10 @@ function ThemedStack() {
       <Stack.Screen name="more/activity" options={{ title: "Activity Log", headerBackTitle: "More" }} />
       <Stack.Screen name="more/users" options={{ title: "User Management", headerBackTitle: "More" }} />
       <Stack.Screen name="more/categories" options={{ title: "Categories", headerBackTitle: "More" }} />
+      <Stack.Screen name="more/backup" options={{ title: "Backup & Restore", headerBackTitle: "More" }} />
+      <Stack.Screen name="more/receivables" options={{ title: "Receivables", headerBackTitle: "More" }} />
+      <Stack.Screen name="more/calendar" options={{ title: "Calendar", headerBackTitle: "More" }} />
+      <Stack.Screen name="more/ai-assistant" options={{ title: "AI Assistant", headerBackTitle: "More" }} />
     </Stack>
   );
 }
